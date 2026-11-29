@@ -1687,26 +1687,30 @@ private:
 				best = i;
 			}
 		}
+		/* 29/11 (desenho dela): cada qualidade mostra até quantos destinos aguenta; vermelho = não
+		 * aguenta os destinos marcados; borda branca = a sugerida (a maior que ainda cabe). */
 		if (best < 0) {
 			sentence->setText(QStringLiteral("<span style='color:%1'>%2</span>")
 						  .arg(QString(SOMUN_RED), moduleText("Check.FitsNone").arg(copies)));
-		} else if (marked == 0) {
-			sentence->setText(moduleText("Check.FitsNoDest").arg(levelName(best)).arg((int)(usable / (QUALITY_KBPS[best] / 1000.0 + 0.2))));
 		} else {
-			sentence->setText(moduleText("Check.Fits").arg(marked).arg(levelName(best)).arg((int)(usable / (QUALITY_KBPS[best] / 1000.0 + 0.2))));
+			sentence->setText(moduleText("Check.Capacity"));
 		}
 		for (int i = 0; i < 3; i++) {
-			bool ok = fits(QUALITY_KBPS[i]);
-			QString state = ok ? moduleText("Check.LevelFits") : moduleText("Check.LevelNo");
+			int many = (int)(usable / (QUALITY_KBPS[i] / 1000.0 + 0.2));
+			bool ok = many >= copies;
+			QString below = moduleText("Check.Destinations");
 			if (i == best) {
-				state += QStringLiteral(" · ") + moduleText("Check.LevelBest");
+				below += QStringLiteral(" · ") + moduleText("Check.LevelBest");
 			}
-			levels[i]->setText(QStringLiteral("%1<br><span style='color:#8C8C8C; font-size:11px'>%2</span>")
-						   .arg(levelName(i), state));
+			levels[i]->setText(QStringLiteral("%1<br><span style='font-size:20px; font-weight:600; color:%2'>%3</span>"
+							  "<br><span style='color:#8C8C8C; font-size:11px'>%4</span>")
+						   .arg(levelName(i), ok ? QStringLiteral("#F2F2F2") : QString(SOMUN_RED))
+						   .arg(many)
+						   .arg(below));
 			levels[i]->setTextFormat(Qt::RichText);
-			levels[i]->setStyleSheet(QStringLiteral("border:1px solid %1; border-radius:6px; color:%2;")
-							 .arg(i == best ? QStringLiteral("#FFFFFF") : QStringLiteral("#3A3A3A"),
-							      ok ? QStringLiteral("#F2F2F2") : QStringLiteral("#8C8C8C")));
+			levels[i]->setMinimumHeight(72);
+			levels[i]->setStyleSheet(QStringLiteral("border:1px solid %1; border-radius:6px;")
+							 .arg(i == best ? QStringLiteral("#FFFFFF") : QStringLiteral("#3A3A3A")));
 		}
 		levelsBox->show();
 
@@ -1719,7 +1723,8 @@ private:
 		QString rate = QString::number(kbps / 1000.0, 'f', kbps % 1000 ? 1 : 0).replace('.', ',');
 		QString name = now >= 0 ? levelName(now) + QStringLiteral(" (") + rate + QStringLiteral(" Mb/s)")
 					: moduleText("Check.Custom").arg(rate);
-		QString text = moduleText("Check.Current").arg(name);
+		QString text = (marked == 0 ? moduleText("Check.MarkedNone") : moduleText("Check.Marked").arg(marked)) +
+			       QStringLiteral(" · ") + moduleText("Check.Current").arg(name);
 		if (!fits(kbps)) {
 			text += QStringLiteral(" · <span style='color:%1'>%2</span>")
 					.arg(QString(SOMUN_RED), moduleText("Check.CurrentNo"));
