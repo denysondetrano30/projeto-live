@@ -1691,9 +1691,9 @@ private:
 			sentence->setText(QStringLiteral("<span style='color:%1'>%2</span>")
 						  .arg(QString(SOMUN_RED), moduleText("Check.FitsNone").arg(copies)));
 		} else if (marked == 0) {
-			sentence->setText(moduleText("Check.FitsNoDest").arg(levelName(best)));
+			sentence->setText(moduleText("Check.FitsNoDest").arg(levelName(best)).arg((int)(usable / (QUALITY_KBPS[best] / 1000.0 + 0.2))));
 		} else {
-			sentence->setText(moduleText("Check.Fits").arg(marked).arg(levelName(best)));
+			sentence->setText(moduleText("Check.Fits").arg(marked).arg(levelName(best)).arg((int)(usable / (QUALITY_KBPS[best] / 1000.0 + 0.2))));
 		}
 		for (int i = 0; i < 3; i++) {
 			bool ok = fits(QUALITY_KBPS[i]);
