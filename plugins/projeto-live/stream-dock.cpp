@@ -53,6 +53,7 @@
 #include <QBoxLayout>
 #include <QFormLayout>
 #include <QFrame>
+#include <QProgressBar>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QLayout>
@@ -79,11 +80,14 @@
 #include <QWidget>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <functional>
 #include <map>
 #include <string>
+#include <atomic>
+#include <memory>
 #include <thread>
 #include <vector>
 
@@ -365,14 +369,17 @@ QStringList keyProblems()
 }
 
 /*
- * Teste de internet (upload): manda até 25 MB para o medidor gratuito da Cloudflare (no máximo 8 s) e
- * mede quanto saiu. Roda numa linha de trabalho separada e devolve os Mb/s (0 = não conseguiu) na
- * thread da interface. Nada da pessoa vai junto: só bytes sem significado.
+ * Teste de internet (upload), 29/11: 4 conexões ao mesmo tempo para o medidor gratuito da Cloudflare
+ * (como o speedtest), por uns 9 s; o primeiro segundo não conta (a conexão ainda está "esquentando").
+ * Cada conexão manda 25 MB e recomeça quando termina. `progress` recebe os Mb/s até agora e quanto
+ * falta (0..1); `done` recebe o resultado (0 = não conseguiu). `stop` para antes (botão Parar).
+ * Nada da pessoa vai junto: só bytes sem significado.
  */
-struct UploadTest {
-	uint64_t startNs = 0;
-	curl_off_t sent = 0;
-	double seconds = 0.0;
+struct UploadConn {
+	CURL *curl = nullptr;
+	curl_off_t finished = 0;
+	curl_off_t now = 0;
+	bool dead = false;
 };
 
 size_t uploadRead(char *buffer, size_t size, size_t count, void *)
@@ -386,48 +393,123 @@ size_t uploadRead(char *buffer, size_t size, size_t count, void *)
 
 int uploadProgress(void *param, curl_off_t, curl_off_t, curl_off_t, curl_off_t ulnow)
 {
-	auto *test = static_cast<UploadTest *>(param);
-	uint64_t now = os_gettime_ns();
-	if (!test->startNs) {
-		test->startNs = now;
-	}
-	test->sent = ulnow;
-	test->seconds = (double)(now - test->startNs) / 1e9;
-	return test->seconds >= 8.0 ? 1 : 0;
+	static_cast<UploadConn *>(param)->now = ulnow;
+	return 0;
 }
 
-void measureUpload(QPointer<QObject> receiver, std::function<void(double)> done)
+void measureUpload(QPointer<QObject> receiver, std::shared_ptr<std::atomic<bool>> stop,
+		   std::function<void(double, double)> progress, std::function<void(double)> done)
 {
-	std::thread([receiver, done]() {
-		UploadTest test;
-		CURL *curl = curl_easy_init();
-		if (curl) {
-			curl_easy_setopt(curl, CURLOPT_URL, "https://speed.cloudflare.com/__up");
-			curl_easy_setopt(curl, CURLOPT_POST, 1L);
-			curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE_LARGE, (curl_off_t)25 * 1024 * 1024);
-			curl_easy_setopt(curl, CURLOPT_READFUNCTION, uploadRead);
-			curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
-			curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, uploadProgress);
-			curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &test);
-			curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 8L);
-			curl_easy_setopt(curl, CURLOPT_TIMEOUT, 20L);
-			curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+	std::thread([receiver, stop, progress, done]() {
+		const int count = 4;
+		const double warm = 1.0, total = 9.0;
+		auto post = [receiver](std::function<void()> fn) {
+			QMetaObject::invokeMethod(
+				qApp,
+				[receiver, fn]() {
+					if (receiver) {
+						fn();
+					}
+				},
+				Qt::QueuedConnection);
+		};
+		UploadConn conns[count];
+		CURLM *multi = curl_multi_init();
+		for (UploadConn &c : conns) {
+			c.curl = curl_easy_init();
+			if (!c.curl || !multi) {
+				c.dead = true;
+				continue;
+			}
+			curl_easy_setopt(c.curl, CURLOPT_URL, "https://speed.cloudflare.com/__up");
+			curl_easy_setopt(c.curl, CURLOPT_POST, 1L);
+			curl_easy_setopt(c.curl, CURLOPT_POSTFIELDSIZE_LARGE, (curl_off_t)25 * 1024 * 1024);
+			curl_easy_setopt(c.curl, CURLOPT_READFUNCTION, uploadRead);
+			curl_easy_setopt(c.curl, CURLOPT_NOPROGRESS, 0L);
+			curl_easy_setopt(c.curl, CURLOPT_XFERINFOFUNCTION, uploadProgress);
+			curl_easy_setopt(c.curl, CURLOPT_XFERINFODATA, &c);
+			curl_easy_setopt(c.curl, CURLOPT_CONNECTTIMEOUT, 8L);
+			curl_easy_setopt(c.curl, CURLOPT_TIMEOUT, 30L);
+			curl_easy_setopt(c.curl, CURLOPT_NOSIGNAL, 1L);
 #if defined(_WIN32) && defined(CURLSSLOPT_NATIVE_CA)
-			curl_easy_setopt(curl, CURLOPT_SSL_OPTIONS, (long)CURLSSLOPT_NATIVE_CA);
+			curl_easy_setopt(c.curl, CURLOPT_SSL_OPTIONS, (long)CURLSSLOPT_NATIVE_CA);
 #endif
-			curl_easy_perform(curl);
-			curl_easy_cleanup(curl);
+			curl_multi_add_handle(multi, c.curl);
 		}
-		double mbps = test.seconds >= 0.3 && test.sent > 0 ? (double)test.sent * 8.0 / 1e6 / test.seconds : 0.0;
-		blog(LOG_INFO, "[projeto-live] Conferir: upload %.1f Mb/s (%.1f s)", mbps, test.seconds);
-		QMetaObject::invokeMethod(
-			qApp,
-			[receiver, done, mbps]() {
-				if (receiver) {
-					done(mbps);
+		auto sent = [&conns]() {
+			double sum = 0.0;
+			for (UploadConn &c : conns) {
+				sum += (double)(c.finished + c.now);
+			}
+			return sum;
+		};
+		uint64_t start = os_gettime_ns(), lastReport = 0;
+		double warmBytes = -1.0, warmAt = 0.0, rate = 0.0, elapsed = 0.0;
+		while (multi) {
+			int running = 0;
+			curl_multi_perform(multi, &running);
+			int left = 0;
+			while (CURLMsg *msg = curl_multi_info_read(multi, &left)) {
+				if (msg->msg != CURLMSG_DONE) {
+					continue;
 				}
-			},
-			Qt::QueuedConnection);
+				for (UploadConn &c : conns) {
+					if (c.curl != msg->easy_handle) {
+						continue;
+					}
+					curl_multi_remove_handle(multi, c.curl);
+					/* Terminou os 25 MB: recomeça. Erro ou resposta sem enviar quase nada: desiste dela. */
+					if (msg->data.result == CURLE_OK && c.now >= 1024 * 1024) {
+						c.finished += c.now;
+						c.now = 0;
+						curl_multi_add_handle(multi, c.curl);
+					} else {
+						c.finished += c.now;
+						c.now = 0;
+						c.dead = true;
+					}
+				}
+			}
+			uint64_t now = os_gettime_ns();
+			elapsed = (double)(now - start) / 1e9;
+			double bytes = sent();
+			if (warmBytes < 0.0 && elapsed >= warm && bytes > 0.0) {
+				warmBytes = bytes;
+				warmAt = elapsed;
+			}
+			if (warmBytes >= 0.0 && elapsed - warmAt >= 0.25) {
+				rate = (bytes - warmBytes) * 8.0 / 1e6 / (elapsed - warmAt);
+			} else if (elapsed >= 0.3) {
+				rate = bytes * 8.0 / 1e6 / elapsed;
+			}
+			if (now - lastReport >= 250000000ULL) {
+				lastReport = now;
+				double r = rate, f = std::min(elapsed / total, 1.0);
+				post([progress, r, f]() { progress(r, f); });
+			}
+			bool alive = false;
+			for (UploadConn &c : conns) {
+				alive = alive || !c.dead;
+			}
+			if (elapsed >= total || stop->load() || !alive) {
+				break;
+			}
+			curl_multi_poll(multi, nullptr, 0, 100, nullptr);
+		}
+		for (UploadConn &c : conns) {
+			if (c.curl) {
+				if (multi && !c.dead) {
+					curl_multi_remove_handle(multi, c.curl);
+				}
+				curl_easy_cleanup(c.curl);
+			}
+		}
+		if (multi) {
+			curl_multi_cleanup(multi);
+		}
+		double result = sent() > 0.0 && elapsed >= 0.3 ? rate : 0.0;
+		blog(LOG_INFO, "[projeto-live] Conferir: upload %.1f Mb/s (%.1f s, 4 conexoes)", result, elapsed);
+		post([done, result]() { done(result); });
 	}).detach();
 }
 
@@ -661,29 +743,6 @@ void writeOut(const OutSettings &out)
 	}
 }
 
-/* A qualidade que a internet aguenta para os destinos marcados (para o Conferir). */
-QString suggestedQuality(double mbps)
-{
-	int marked = 0;
-	for (size_t i = 0; i < pl_multistream_count(); i++) {
-		pl_dest_info info;
-		if (pl_multistream_get(i, &info) && info.enabled) {
-			marked++;
-		}
-	}
-	double each = mbps * 0.75 / std::max(marked, 1) - 0.2;
-	if (each >= QUALITY_KBPS[2] / 1000.0) {
-		return moduleText("Out.High");
-	}
-	if (each >= QUALITY_KBPS[1] / 1000.0) {
-		return moduleText("Out.Good");
-	}
-	if (each >= QUALITY_KBPS[0] / 1000.0) {
-		return moduleText("Out.Light");
-	}
-	return QString();
-}
-
 /*
  * A parte "Qualidade" + "Gravação" da janela. Lê a aba Saída ao abrir; commit() grava de volta.
  */
@@ -839,6 +898,15 @@ public:
 
 	QWidget *recordPart() const { return recordBox; }
 
+	/* O Conferir já gravou esta qualidade ("Usar Alta"): só mostra, sem marcar como mudada. */
+	void qualitySaved(int kbps)
+	{
+		out.kbps = kbps;
+		QSignalBlocker block(bitrate);
+		bitrate->setValue(kbps);
+		showQuality();
+	}
+
 	void commit()
 	{
 		out.kbps = bitrate->value();
@@ -936,36 +1004,6 @@ private:
 	QComboBox *format = nullptr;
 	QCheckBox *vertical = nullptr;
 };
-
-QString uploadText(double mbps)
-{
-	if (mbps <= 0.0) {
-		return QStringLiteral("<span style='color:%1'>%2</span>")
-			.arg(QString(SOMUN_RED), moduleText("Check.InternetFailed"));
-	}
-	double quality = pl_multistream_quality_kbps() / 1000.0;
-	/* Cada destino manda a própria cópia (vídeo + áudio); deixa 25% de folga para a internet oscilar. */
-	double perDest = quality + 0.2;
-	int fits = perDest > 0.0 ? (int)(mbps * 0.75 / perDest) : 0;
-	int marked = 0;
-	for (size_t i = 0; i < pl_multistream_count(); i++) {
-		pl_dest_info info;
-		if (pl_multistream_get(i, &info) && info.enabled) {
-			marked++;
-		}
-	}
-	auto number = [](double value) {
-		return QString::number(value, 'f', 1).replace('.', ',');
-	};
-	QString text = moduleText("Check.Internet").arg(number(mbps)).arg(fits).arg(number(quality));
-	if (marked > fits) {
-		text += QStringLiteral("<br><span style='color:%1'>%2</span>")
-				.arg(QString(SOMUN_RED), moduleText("Check.TooMany").arg(marked));
-	}
-	QString suggest = suggestedQuality(mbps);
-	text += QStringLiteral("<br>") + (suggest.isEmpty() ? moduleText("Out.SuggestNone") : moduleText("Out.Suggest").arg(suggest));
-	return text;
-}
 
 /*
  * Parte G5: o Wi-Fi dos celulares, para o Conferir. Cada fonte "Celular": sinal bom ou fraco (ping
@@ -1385,23 +1423,7 @@ public:
 		top->addWidget(check, 0, Qt::AlignTop);
 		layout->addLayout(top);
 
-		auto *result = new QLabel(this);
-		result->setWordWrap(true);
-		result->setTextFormat(Qt::RichText);
-		result->hide();
-		layout->addWidget(result);
-
-		connect(check, &QPushButton::clicked, this, [this, check, result]() {
-			check->setEnabled(false);
-			/* O Wi-Fi dos celulares é olhado antes: o teste de internet ocupa o roteador. */
-			QString wifi = wifiText();
-			result->setText(moduleText("Check.Measuring") + QStringLiteral("<br><br>") + wifi);
-			result->show();
-			measureUpload(this, [check, result, wifi](double mbps) {
-				result->setText(uploadText(mbps) + QStringLiteral("<br><br>") + wifi);
-				check->setEnabled(true);
-			});
-		});
+		connect(check, &QPushButton::clicked, this, [this]() { pl_destinations_check(this); });
 
 		outSection = new OutSection(body, [this]() {
 			dirty = true;
@@ -1449,6 +1471,13 @@ public:
 		QDialog::reject();
 	}
 
+	void qualitySaved(int kbps)
+	{
+		if (outSection) {
+			outSection->qualitySaved(kbps);
+		}
+	}
+
 	void showRecording()
 	{
 		QTimer::singleShot(0, this, [this]() { scroll->ensureWidgetVisible(outSection->recordPart(), 0, 40); });
@@ -1464,6 +1493,260 @@ private:
 };
 
 QPointer<DestinationsWindow> destinationsWindow;
+
+/*
+ * 29/11: a janelinha do Conferir (os dois botões Conferir abrem esta). Mede o envio com o número
+ * subindo, diz a qualidade que cabe para os destinos marcados, "Usar <qualidade>" troca na hora, e
+ * embaixo o Wi-Fi dos celulares.
+ */
+class CheckDialog : public QDialog {
+public:
+	explicit CheckDialog(QWidget *parent) : QDialog(parent)
+	{
+		setWindowTitle(moduleText("Check.Title"));
+		setAttribute(Qt::WA_DeleteOnClose);
+		setMinimumWidth(440);
+		auto *layout = new QVBoxLayout(this);
+		layout->setContentsMargins(18, 16, 18, 16);
+		layout->setSpacing(6);
+
+		layout->addWidget(title(moduleText("Check.UploadTitle")));
+		number = new QLabel(this);
+		number->setTextFormat(Qt::RichText);
+		number->setStyleSheet(QStringLiteral("font-size: 34px; font-weight: 600;"));
+		layout->addWidget(number);
+		bar = new QProgressBar(this);
+		bar->setRange(0, 100);
+		bar->setTextVisible(false);
+		bar->setFixedHeight(6);
+		bar->setStyleSheet(QStringLiteral("QProgressBar{background:%1;border:none;border-radius:3px;}"
+						  "QProgressBar::chunk{background:#FFFFFF;border-radius:3px;}")
+					   .arg(QString(SOMUN_LINE)));
+		layout->addWidget(bar);
+		sentence = new QLabel(this);
+		sentence->setWordWrap(true);
+		sentence->setTextFormat(Qt::RichText);
+		layout->addWidget(sentence);
+
+		auto *row = new QHBoxLayout();
+		row->setSpacing(6);
+		for (int i = 0; i < 3; i++) {
+			levels[i] = new QLabel(this);
+			levels[i]->setAlignment(Qt::AlignCenter);
+			levels[i]->setMinimumHeight(44);
+			row->addWidget(levels[i], 1);
+		}
+		levelsBox = new QWidget(this);
+		levelsBox->setLayout(row);
+		row->setContentsMargins(0, 6, 0, 0);
+		layout->addWidget(levelsBox);
+		current = new QLabel(this);
+		current->setTextFormat(Qt::RichText);
+		current->setStyleSheet(QStringLiteral("color: #8C8C8C;"));
+		layout->addWidget(current);
+
+		auto *line = new QWidget(this);
+		line->setFixedHeight(1);
+		line->setAttribute(Qt::WA_StyledBackground, true);
+		line->setStyleSheet(QStringLiteral("background: %1;").arg(QString(SOMUN_LINE)));
+		layout->addSpacing(8);
+		layout->addWidget(line);
+		layout->addSpacing(8);
+		layout->addWidget(title(moduleText("Check.WifiHead")));
+		wifi = new QLabel(this);
+		wifi->setWordWrap(true);
+		wifi->setTextFormat(Qt::RichText);
+		layout->addWidget(wifi);
+
+		auto *buttons = new QHBoxLayout();
+		buttons->setContentsMargins(0, 14, 0, 0);
+		buttons->addStretch(1);
+		stopButton = new QPushButton(moduleText("Check.Stop"), this);
+		again = new QPushButton(moduleText("Check.Again"), this);
+		use = new QPushButton(this);
+		use->setStyleSheet(QStringLiteral("QPushButton{background:#FFFFFF;color:#141414;border:1px solid #FFFFFF;"
+						  "border-radius:6px;padding:5px 14px;font-weight:600;}"));
+		for (QPushButton *b : {stopButton, again, use}) {
+			buttons->addWidget(b);
+		}
+		layout->addLayout(buttons);
+
+		connect(stopButton, &QPushButton::clicked, this, [this]() {
+			if (stop) {
+				stop->store(true);
+			}
+		});
+		connect(again, &QPushButton::clicked, this, [this]() { start(); });
+		connect(use, &QPushButton::clicked, this, [this]() {
+			if (best < 0) {
+				return;
+			}
+			OutSettings out = readOut();
+			out.kbps = QUALITY_KBPS[best];
+			writeOut(out);
+			if (destinationsWindow) {
+				destinationsWindow->qualitySaved(out.kbps);
+			}
+			showResult(lastMbps);
+		});
+		start();
+	}
+
+	~CheckDialog()
+	{
+		if (stop) {
+			stop->store(true);
+		}
+	}
+
+	void start()
+	{
+		if (measuring) {
+			return;
+		}
+		measuring = true;
+		/* O Wi-Fi dos celulares é olhado antes: o teste de internet ocupa o roteador. */
+		wifi->setText(wifiText());
+		stop = std::make_shared<std::atomic<bool>>(false);
+		number->setText(bigNumber(0.0));
+		bar->setValue(0);
+		bar->show();
+		sentence->setText(QStringLiteral("<span style='color:#8C8C8C'>%1</span>").arg(moduleText("Check.Measuring")));
+		levelsBox->hide();
+		current->hide();
+		again->hide();
+		use->hide();
+		stopButton->show();
+		measureUpload(
+			this, stop,
+			[this](double mbps, double part) {
+				number->setText(bigNumber(mbps));
+				bar->setValue((int)(part * 100.0));
+			},
+			[this](double mbps) {
+				measuring = false;
+				showResult(mbps);
+			});
+	}
+
+private:
+	QLabel *title(const QString &text)
+	{
+		auto *label = new QLabel(text, this);
+		label->setStyleSheet(QStringLiteral("color: #8C8C8C; font-size: 11px; letter-spacing: 1px;"));
+		return label;
+	}
+
+	static QString bigNumber(double mbps)
+	{
+		QString value = mbps <= 0.0 ? QStringLiteral("—")
+			      : mbps >= 10.0 ? QString::number((int)std::lround(mbps))
+					     : QString::number(mbps, 'f', 1).replace('.', ',');
+		return value + QStringLiteral(" <span style='font-size:14px; font-weight:400; color:#A8A8A8'>Mb/s</span>");
+	}
+
+	static QString levelName(int i)
+	{
+		const char *names[3] = {"Out.Light", "Out.Good", "Out.High"};
+		return moduleText(names[std::clamp(i, 0, 2)]);
+	}
+
+	void showResult(double mbps)
+	{
+		lastMbps = mbps;
+		number->setText(bigNumber(mbps));
+		bar->hide();
+		stopButton->hide();
+		again->show();
+		if (mbps <= 0.0) {
+			sentence->setText(QStringLiteral("<span style='color:%1'>%2</span>")
+						  .arg(QString(SOMUN_RED), moduleText("Check.InternetFailed")));
+			levelsBox->hide();
+			current->hide();
+			use->hide();
+			best = -1;
+			return;
+		}
+
+		int marked = 0;
+		for (size_t i = 0; i < pl_multistream_count(); i++) {
+			pl_dest_info info;
+			if (pl_multistream_get(i, &info) && info.enabled) {
+				marked++;
+			}
+		}
+		/* Cada destino manda a própria cópia (vídeo + som); 25% de folga para a internet oscilar. */
+		int copies = std::max(marked, 1);
+		double usable = mbps * 0.75;
+		auto fits = [copies, usable](int kbps) {
+			return copies * (kbps / 1000.0 + 0.2) <= usable;
+		};
+		best = -1;
+		for (int i = 0; i < 3; i++) {
+			if (fits(QUALITY_KBPS[i])) {
+				best = i;
+			}
+		}
+		if (best < 0) {
+			sentence->setText(QStringLiteral("<span style='color:%1'>%2</span>")
+						  .arg(QString(SOMUN_RED), moduleText("Check.FitsNone").arg(copies)));
+		} else if (marked == 0) {
+			sentence->setText(moduleText("Check.FitsNoDest").arg(levelName(best)));
+		} else {
+			sentence->setText(moduleText("Check.Fits").arg(marked).arg(levelName(best)));
+		}
+		for (int i = 0; i < 3; i++) {
+			bool ok = fits(QUALITY_KBPS[i]);
+			QString state = ok ? moduleText("Check.LevelFits") : moduleText("Check.LevelNo");
+			if (i == best) {
+				state += QStringLiteral(" · ") + moduleText("Check.LevelBest");
+			}
+			levels[i]->setText(QStringLiteral("%1<br><span style='color:#8C8C8C; font-size:11px'>%2</span>")
+						   .arg(levelName(i), state));
+			levels[i]->setTextFormat(Qt::RichText);
+			levels[i]->setStyleSheet(QStringLiteral("border:1px solid %1; border-radius:6px; color:%2;")
+							 .arg(i == best ? QStringLiteral("#FFFFFF") : QStringLiteral("#3A3A3A"),
+							      ok ? QStringLiteral("#F2F2F2") : QStringLiteral("#8C8C8C")));
+		}
+		levelsBox->show();
+
+		int kbps = readOut().kbps, now = -1;
+		for (int i = 0; i < 3; i++) {
+			if (QUALITY_KBPS[i] == kbps) {
+				now = i;
+			}
+		}
+		QString rate = QString::number(kbps / 1000.0, 'f', kbps % 1000 ? 1 : 0).replace('.', ',');
+		QString name = now >= 0 ? levelName(now) + QStringLiteral(" (") + rate + QStringLiteral(" Mb/s)")
+					: moduleText("Check.Custom").arg(rate);
+		QString text = moduleText("Check.Current").arg(name);
+		if (!fits(kbps)) {
+			text += QStringLiteral(" · <span style='color:%1'>%2</span>")
+					.arg(QString(SOMUN_RED), moduleText("Check.CurrentNo"));
+		}
+		current->setText(text);
+		current->show();
+		use->setText(best >= 0 ? moduleText("Check.Use").arg(levelName(best)) : QString());
+		use->setVisible(best >= 0 && best != now);
+	}
+
+	QLabel *number = nullptr;
+	QProgressBar *bar = nullptr;
+	QLabel *sentence = nullptr;
+	QWidget *levelsBox = nullptr;
+	QLabel *levels[3] = {nullptr, nullptr, nullptr};
+	QLabel *current = nullptr;
+	QLabel *wifi = nullptr;
+	QPushButton *stopButton = nullptr;
+	QPushButton *again = nullptr;
+	QPushButton *use = nullptr;
+	std::shared_ptr<std::atomic<bool>> stop;
+	bool measuring = false;
+	double lastMbps = 0.0;
+	int best = -1;
+};
+
+QPointer<CheckDialog> checkDialog;
 
 /* A caixa "Tela vertical" (gravação e transição do vertical), no fim da aba Saída. */
 class RecordSection : public QGroupBox {
@@ -1921,14 +2204,14 @@ void pl_record_window_open(QWidget *parent)
 
 void pl_destinations_check(QWidget *parent)
 {
-	pl_destinations_window_open(parent);
-	if (destinationsWindow) {
-		if (auto *check = destinationsWindow->findChild<QPushButton *>("plCheckButton")) {
-			if (check->isEnabled()) {
-				check->click();
-			}
-		}
+	if (checkDialog) {
+		checkDialog->raise();
+		checkDialog->activateWindow();
+		checkDialog->start();
+		return;
 	}
+	checkDialog = new CheckDialog(parent);
+	checkDialog->show();
 }
 
 QString pl_destinations_key_problems(void)
