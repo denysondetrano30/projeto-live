@@ -369,7 +369,7 @@ QStringList keyProblems()
 }
 
 /*
- * Teste de internet (upload), 29/11: 4 conexões ao mesmo tempo para o medidor gratuito da Cloudflare
+ * Teste de internet (upload), 29/11: 8 conexões ao mesmo tempo para o medidor gratuito da Cloudflare
  * (como o speedtest), por uns 9 s; o primeiro segundo não conta (a conexão ainda está "esquentando").
  * Cada conexão manda 25 MB e recomeça quando termina. `progress` recebe os Mb/s até agora e quanto
  * falta (0..1); `done` recebe o resultado (0 = não conseguiu). `stop` para antes (botão Parar).
@@ -384,9 +384,20 @@ struct UploadConn {
 
 size_t uploadRead(char *buffer, size_t size, size_t count, void *)
 {
+	/* Bytes sem significado, copiados de um bloco pronto (rápido; não pode atrasar o envio). */
+	static char block[64 * 1024];
+	static bool ready = false;
+	if (!ready) {
+		for (size_t i = 0; i < sizeof(block); i++) {
+			block[i] = (char)(i * 131 + 7);
+		}
+		ready = true;
+	}
 	size_t bytes = size * count;
-	for (size_t i = 0; i < bytes; i++) {
-		buffer[i] = (char)(i * 131 + 7);
+	for (size_t done = 0; done < bytes;) {
+		size_t part = std::min(bytes - done, sizeof(block));
+		memcpy(buffer + done, block, part);
+		done += part;
 	}
 	return bytes;
 }
@@ -401,7 +412,7 @@ void measureUpload(QPointer<QObject> receiver, std::shared_ptr<std::atomic<bool>
 		   std::function<void(double, double)> progress, std::function<void(double)> done)
 {
 	std::thread([receiver, stop, progress, done]() {
-		const int count = 4;
+		const int count = 8;
 		const double warm = 1.0, total = 9.0;
 		auto post = [receiver](std::function<void()> fn) {
 			QMetaObject::invokeMethod(
@@ -425,6 +436,8 @@ void measureUpload(QPointer<QObject> receiver, std::shared_ptr<std::atomic<bool>
 			curl_easy_setopt(c.curl, CURLOPT_POST, 1L);
 			curl_easy_setopt(c.curl, CURLOPT_POSTFIELDSIZE_LARGE, (curl_off_t)25 * 1024 * 1024);
 			curl_easy_setopt(c.curl, CURLOPT_READFUNCTION, uploadRead);
+			/* Pedaços grandes: no Windows (Schannel) pedaço pequeno deixa o envio lento. */
+			curl_easy_setopt(c.curl, CURLOPT_UPLOAD_BUFFERSIZE, 512L * 1024L);
 			curl_easy_setopt(c.curl, CURLOPT_NOPROGRESS, 0L);
 			curl_easy_setopt(c.curl, CURLOPT_XFERINFOFUNCTION, uploadProgress);
 			curl_easy_setopt(c.curl, CURLOPT_XFERINFODATA, &c);
@@ -508,7 +521,7 @@ void measureUpload(QPointer<QObject> receiver, std::shared_ptr<std::atomic<bool>
 			curl_multi_cleanup(multi);
 		}
 		double result = sent() > 0.0 && elapsed >= 0.3 ? rate : 0.0;
-		blog(LOG_INFO, "[projeto-live] Conferir: upload %.1f Mb/s (%.1f s, 4 conexoes)", result, elapsed);
+		blog(LOG_INFO, "[projeto-live] Conferir: upload %.1f Mb/s (%.1f s, %d conexoes)", result, elapsed, count);
 		post([done, result]() { done(result); });
 	}).detach();
 }
