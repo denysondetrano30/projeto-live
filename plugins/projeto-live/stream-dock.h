@@ -25,6 +25,8 @@ void pl_multistream_ui_load(void);
 class QWidget;
 /* A janela "Destinos" do somun live (uma só; se já estiver aberta, vem para a frente). */
 void pl_destinations_window_open(QWidget *parent);
+/* A mesma janela, já mostrando a parte da gravação (botão direito no Gravar). */
+void pl_record_window_open(QWidget *parent);
 
 /* O "conferir" da mesa: abre a janela Destinos e já mede a internet e o Wi-Fi dos celulares. */
 void pl_destinations_check(QWidget *parent);

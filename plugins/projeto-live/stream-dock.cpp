@@ -27,6 +27,7 @@
 
 #include <obs-frontend-api.h>
 #include <obs-module.h>
+#include <util/config-file.h>
 #include <util/platform.h>
 
 #include <curl/curl.h>
@@ -37,9 +38,12 @@
 #include <QBrush>
 #include <QColor>
 #include <QApplication>
+#include <QButtonGroup>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDate>
+#include <QDesktopServices>
+#include <QDir>
 #include <QDateTime>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -69,6 +73,8 @@
 #include <QStatusBar>
 #include <QStringList>
 #include <QTimer>
+#include <QToolButton>
+#include <QUrl>
 #include <QVBoxLayout>
 #include <QWidget>
 
@@ -426,6 +432,511 @@ void measureUpload(QPointer<QObject> receiver, std::function<void(double)> done)
 }
 
 /* "Internet: envia 18,4 Mb/s · dá para 2 destinos a 6,0 Mb/s" (+ aviso se marcou mais que isso). */
+/*
+ * "Transmitir e gravar" (29/11): a qualidade da transmissão e a gravação na mesma janela dos destinos.
+ * Por baixo continua a aba Saída do OBS (decisão dela de 22/11): modo Simples (SimpleOutput) ou
+ * Avançado (AdvOut + streamEncoder.json / recordEncoder.json). Depois de gravar, o OBS refaz as
+ * saídas (PlResetOutputs, no OBSBasic) para a gravação já usar o novo.
+ */
+const int QUALITY_KBPS[3] = {3000, 6000, 9000};
+
+struct EncoderChoice {
+	QString label;
+	QString simple; /* nome no modo Simples (x264, nvenc, qsv, amd) */
+	QString id;     /* id do codificador (modo Avançado) */
+};
+
+bool encoderAvailable(const char *id)
+{
+	return id && *id && obs_get_encoder_codec(id) != nullptr;
+}
+
+std::vector<EncoderChoice> encoderChoices()
+{
+	std::vector<EncoderChoice> list;
+	list.push_back({moduleText("Out.EncoderCpu"), QStringLiteral("x264"), QStringLiteral("obs_x264")});
+	const char *nvenc[] = {"obs_nvenc_h264_tex", "jim_nvenc", "ffmpeg_nvenc"};
+	for (const char *id : nvenc) {
+		if (encoderAvailable(id)) {
+			list.push_back({moduleText("Out.EncoderNvidia"), QStringLiteral("nvenc"), QString::fromUtf8(id)});
+			break;
+		}
+	}
+	const char *qsv = encoderAvailable("obs_qsv11_v2") ? "obs_qsv11_v2" : "obs_qsv11";
+	if (encoderAvailable(qsv)) {
+		list.push_back({moduleText("Out.EncoderIntel"), QStringLiteral("qsv"), QString::fromUtf8(qsv)});
+	}
+	if (encoderAvailable("h264_texture_amf")) {
+		list.push_back({moduleText("Out.EncoderAmd"), QStringLiteral("amd"), QStringLiteral("h264_texture_amf")});
+	}
+	return list;
+}
+
+bool outAdvanced()
+{
+	config_t *profile = obs_frontend_get_profile_config();
+	const char *mode = profile ? config_get_string(profile, "Output", "Mode") : nullptr;
+	return mode && strcmp(mode, "Advanced") == 0;
+}
+
+QString profileFile(const char *name)
+{
+	char *dir = obs_frontend_get_current_profile_path();
+	QString path = dir ? QString::fromUtf8(dir) + QStringLiteral("/") + QString::fromUtf8(name) : QString();
+	bfree(dir);
+	return path;
+}
+
+obs_data_t *loadJson(const QString &path)
+{
+	obs_data_t *data = path.isEmpty() ? nullptr : obs_data_create_from_json_file(path.toUtf8().constData());
+	return data ? data : obs_data_create();
+}
+
+/* O nome da predefinição no codificador: "preset2" (NVENC novo) ou "preset" (x264 e outros). */
+QString presetKey(const QString &id)
+{
+	obs_properties_t *props = obs_get_encoder_properties(id.toUtf8().constData());
+	QString key;
+	if (props) {
+		if (obs_properties_get(props, "preset2")) {
+			key = QStringLiteral("preset2");
+		} else if (obs_properties_get(props, "preset")) {
+			key = QStringLiteral("preset");
+		}
+		obs_properties_destroy(props);
+	}
+	return key;
+}
+
+struct OutSettings {
+	QString encoderId;
+	int kbps = 6000;
+	QString preset;
+	int audio = 160;
+	int recQuality = 1; /* 0 a mesma da transmissão, 1 Alta, 2 Máxima */
+	QString recPath;
+	QString recFormat;
+};
+
+OutSettings readOut()
+{
+	OutSettings out;
+	config_t *profile = obs_frontend_get_profile_config();
+	if (!profile) {
+		return out;
+	}
+	if (outAdvanced()) {
+		out.encoderId = QString::fromUtf8(config_get_string(profile, "AdvOut", "Encoder"));
+		obs_data_t *json = loadJson(profileFile("streamEncoder.json"));
+		obs_data_t *defaults = obs_encoder_defaults(out.encoderId.toUtf8().constData());
+		if (defaults) {
+			obs_data_apply(defaults, json);
+			obs_data_release(json);
+			json = defaults;
+		}
+		out.kbps = (int)obs_data_get_int(json, "bitrate");
+		QString key = presetKey(out.encoderId);
+		if (!key.isEmpty()) {
+			out.preset = QString::fromUtf8(obs_data_get_string(json, key.toUtf8().constData()));
+		}
+		obs_data_release(json);
+		int track = (int)config_get_int(profile, "AdvOut", "TrackIndex");
+		track = track < 1 || track > 6 ? 1 : track;
+		out.audio = (int)config_get_int(profile, "AdvOut", QStringLiteral("Track%1Bitrate").arg(track).toUtf8().constData());
+		const char *recEncoder = config_get_string(profile, "AdvOut", "RecEncoder");
+		if (!recEncoder || !*recEncoder || strcmp(recEncoder, "none") == 0) {
+			out.recQuality = 0;
+		} else {
+			obs_data_t *rec = loadJson(profileFile("recordEncoder.json"));
+			out.recQuality = obs_data_get_int(rec, "bitrate") >= 30000 ? 2 : 1;
+			obs_data_release(rec);
+		}
+		out.recPath = QString::fromUtf8(config_get_string(profile, "AdvOut", "RecFilePath"));
+		out.recFormat = QString::fromUtf8(config_get_string(profile, "AdvOut", "RecFormat2"));
+	} else {
+		QString simple = QString::fromUtf8(config_get_string(profile, "SimpleOutput", "StreamEncoder"));
+		for (const EncoderChoice &e : encoderChoices()) {
+			if (e.simple == simple || (simple == QStringLiteral("x264_lowcpu") && e.simple == QStringLiteral("x264"))) {
+				out.encoderId = e.id;
+			}
+		}
+		out.kbps = (int)config_get_int(profile, "SimpleOutput", "VBitrate");
+		const char *presetName = out.encoderId.contains(QStringLiteral("nvenc")) ? "NVENCPreset2" : "Preset";
+		out.preset = QString::fromUtf8(config_get_string(profile, "SimpleOutput", presetName));
+		out.audio = (int)config_get_int(profile, "SimpleOutput", "ABitrate");
+		QString quality = QString::fromUtf8(config_get_string(profile, "SimpleOutput", "RecQuality"));
+		out.recQuality = quality == QStringLiteral("Stream") ? 0 : quality == QStringLiteral("Small") ? 1 : 2;
+		out.recPath = QString::fromUtf8(config_get_string(profile, "SimpleOutput", "FilePath"));
+		out.recFormat = QString::fromUtf8(config_get_string(profile, "SimpleOutput", "RecFormat2"));
+	}
+	if (out.encoderId.isEmpty() || !encoderAvailable(out.encoderId.toUtf8().constData())) {
+		out.encoderId = encoderChoices().back().id;
+	}
+	if (out.kbps <= 0) {
+		out.kbps = 6000;
+	}
+	if (out.audio <= 0) {
+		out.audio = 160;
+	}
+	if (out.recFormat.isEmpty()) {
+		out.recFormat = QStringLiteral("mkv");
+	}
+	return out;
+}
+
+void writeOut(const OutSettings &out)
+{
+	config_t *profile = obs_frontend_get_profile_config();
+	if (!profile) {
+		return;
+	}
+	QByteArray id = out.encoderId.toUtf8();
+	QString key = presetKey(out.encoderId);
+	if (outAdvanced()) {
+		QString oldId = QString::fromUtf8(config_get_string(profile, "AdvOut", "Encoder"));
+		config_set_string(profile, "AdvOut", "Encoder", id.constData());
+		/* Trocou de codificador: as opções antigas não servem para o novo. */
+		obs_data_t *json = oldId == out.encoderId ? loadJson(profileFile("streamEncoder.json")) : obs_data_create();
+		obs_data_set_int(json, "bitrate", out.kbps);
+		if (!*obs_data_get_string(json, "rate_control")) {
+			obs_data_set_string(json, "rate_control", "CBR");
+		}
+		if (!key.isEmpty() && !out.preset.isEmpty()) {
+			obs_data_set_string(json, key.toUtf8().constData(), out.preset.toUtf8().constData());
+		}
+		obs_data_save_json_safe(json, profileFile("streamEncoder.json").toUtf8().constData(), "tmp", "bak");
+		obs_data_release(json);
+		int track = (int)config_get_int(profile, "AdvOut", "TrackIndex");
+		track = track < 1 || track > 6 ? 1 : track;
+		config_set_int(profile, "AdvOut", QStringLiteral("Track%1Bitrate").arg(track).toUtf8().constData(), out.audio);
+
+		config_set_string(profile, "AdvOut", "RecType", "Standard");
+		if (out.recQuality == 0) {
+			config_set_string(profile, "AdvOut", "RecEncoder", "none");
+		} else {
+			/* Gravação própria: o mesmo codificador, com bem mais Mb/s que a transmissão. */
+			config_set_string(profile, "AdvOut", "RecEncoder", id.constData());
+			obs_data_t *rec = obs_data_create();
+			obs_data_set_string(rec, "rate_control", "CBR");
+			obs_data_set_int(rec, "bitrate", out.recQuality == 2 ? 40000 : std::min(std::max(out.kbps * 5 / 2, 15000), 25000));
+			if (!key.isEmpty() && !out.preset.isEmpty()) {
+				obs_data_set_string(rec, key.toUtf8().constData(), out.preset.toUtf8().constData());
+			}
+			obs_data_save_json_safe(rec, profileFile("recordEncoder.json").toUtf8().constData(), "tmp", "bak");
+			obs_data_release(rec);
+		}
+		config_set_string(profile, "AdvOut", "RecFilePath", out.recPath.toUtf8().constData());
+		config_set_string(profile, "AdvOut", "RecFormat2", out.recFormat.toUtf8().constData());
+	} else {
+		QString simple = QStringLiteral("x264");
+		for (const EncoderChoice &e : encoderChoices()) {
+			if (e.id == out.encoderId) {
+				simple = e.simple;
+			}
+		}
+		QByteArray simpleName = simple.toUtf8();
+		config_set_string(profile, "SimpleOutput", "StreamEncoder", simpleName.constData());
+		config_set_int(profile, "SimpleOutput", "VBitrate", out.kbps);
+		if (!out.preset.isEmpty() && (simple == QStringLiteral("x264") || simple == QStringLiteral("nvenc"))) {
+			config_set_string(profile, "SimpleOutput", simple == QStringLiteral("nvenc") ? "NVENCPreset2" : "Preset",
+					  out.preset.toUtf8().constData());
+		}
+		config_set_int(profile, "SimpleOutput", "ABitrate", out.audio);
+		static const char *quality[] = {"Stream", "Small", "HQ"};
+		config_set_string(profile, "SimpleOutput", "RecQuality", quality[std::clamp(out.recQuality, 0, 2)]);
+		if (out.recQuality > 0) {
+			config_set_string(profile, "SimpleOutput", "RecEncoder", simpleName.constData());
+		}
+		config_set_string(profile, "SimpleOutput", "FilePath", out.recPath.toUtf8().constData());
+		config_set_string(profile, "SimpleOutput", "RecFormat2", out.recFormat.toUtf8().constData());
+	}
+	/* MKV não se perde se o computador travar; no fim o OBS converte sozinho para MP4. */
+	if (out.recFormat == QStringLiteral("mkv")) {
+		config_set_bool(profile, "Video", "AutoRemux", true);
+	}
+	config_save_safe(profile, "tmp", nullptr);
+	if (QObject *main = static_cast<QObject *>(obs_frontend_get_main_window())) {
+		QMetaObject::invokeMethod(main, "PlResetOutputs", Qt::QueuedConnection);
+	}
+}
+
+/* A qualidade que a internet aguenta para os destinos marcados (para o Conferir). */
+QString suggestedQuality(double mbps)
+{
+	int marked = 0;
+	for (size_t i = 0; i < pl_multistream_count(); i++) {
+		pl_dest_info info;
+		if (pl_multistream_get(i, &info) && info.enabled) {
+			marked++;
+		}
+	}
+	double each = mbps * 0.75 / std::max(marked, 1) - 0.2;
+	if (each >= QUALITY_KBPS[2] / 1000.0) {
+		return moduleText("Out.High");
+	}
+	if (each >= QUALITY_KBPS[1] / 1000.0) {
+		return moduleText("Out.Good");
+	}
+	if (each >= QUALITY_KBPS[0] / 1000.0) {
+		return moduleText("Out.Light");
+	}
+	return QString();
+}
+
+/*
+ * A parte "Qualidade" + "Gravação" da janela. Lê a aba Saída ao abrir; commit() grava de volta.
+ */
+class OutSection : public QWidget {
+public:
+	OutSection(QWidget *parent, std::function<void()> onChange) : QWidget(parent), changed(onChange)
+	{
+		out = readOut();
+		auto *layout = new QVBoxLayout(this);
+		layout->setContentsMargins(0, 0, 0, 0);
+		layout->setSpacing(8);
+
+		layout->addWidget(sectionTitle(moduleText("Out.StreamTitle")));
+		auto *row = new QHBoxLayout();
+		row->setSpacing(0);
+		qualityGroup = new QButtonGroup(this);
+		const char *names[3] = {"Out.Light", "Out.Good", "Out.High"};
+		for (int i = 0; i < 3; i++) {
+			auto *b = segment(moduleText(names[i]) + QStringLiteral("\n") + QString::number(QUALITY_KBPS[i] / 1000) + QStringLiteral(" Mb/s"), i, 3);
+			qualityGroup->addButton(b, i);
+			row->addWidget(b, 1);
+		}
+		layout->addLayout(row);
+		qualityHint = new QLabel(this);
+		qualityHint->setWordWrap(true);
+		qualityHint->setStyleSheet(QStringLiteral("color: #8C8C8C;"));
+		layout->addWidget(qualityHint);
+
+		/* Avançado (fechado): taxa de bits, codificador, predefinição e som. */
+		auto *more = new QToolButton(this);
+		more->setText(moduleText("Out.Advanced"));
+		more->setCheckable(true);
+		more->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+		more->setArrowType(Qt::RightArrow);
+		more->setStyleSheet(QStringLiteral("QToolButton { border: none; color: #A8A8A8; padding: 0; }"));
+		layout->addWidget(more);
+		auto *advanced = new QWidget(this);
+		auto *form = new QFormLayout(advanced);
+		form->setContentsMargins(14, 0, 0, 0);
+		bitrate = new QSpinBox(advanced);
+		bitrate->setRange(500, 50000);
+		bitrate->setSingleStep(500);
+		bitrate->setSuffix(QStringLiteral(" kb/s"));
+		bitrate->setValue(out.kbps);
+		encoder = new QComboBox(advanced);
+		for (const EncoderChoice &e : encoderChoices()) {
+			encoder->addItem(e.label, e.id);
+		}
+		encoder->setCurrentIndex(std::max(0, encoder->findData(out.encoderId)));
+		preset = new QComboBox(advanced);
+		audio = new QComboBox(advanced);
+		for (int kbps : {96, 128, 160, 192, 256, 320}) {
+			audio->addItem(QStringLiteral("%1 kb/s").arg(kbps), kbps);
+		}
+		if (audio->findData(out.audio) < 0) {
+			audio->addItem(QStringLiteral("%1 kb/s").arg(out.audio), out.audio);
+		}
+		audio->setCurrentIndex(audio->findData(out.audio));
+		form->addRow(moduleText("Out.Bitrate"), bitrate);
+		form->addRow(moduleText("Out.Encoder"), encoder);
+		form->addRow(moduleText("Out.Preset"), preset);
+		form->addRow(moduleText("Out.Audio"), audio);
+		advanced->hide();
+		layout->addWidget(advanced);
+		connect(more, &QToolButton::toggled, this, [more, advanced](bool open) {
+			more->setArrowType(open ? Qt::DownArrow : Qt::RightArrow);
+			advanced->setVisible(open);
+		});
+		fillPresets(out.preset);
+
+		connect(qualityGroup, &QButtonGroup::idClicked, this, [this](int i) {
+			bitrate->setValue(QUALITY_KBPS[i]);
+		});
+		connect(bitrate, &QSpinBox::valueChanged, this, [this](int) {
+			showQuality();
+			changed();
+		});
+		connect(encoder, &QComboBox::currentIndexChanged, this, [this](int) {
+			fillPresets(QString());
+			changed();
+		});
+		connect(preset, &QComboBox::currentIndexChanged, this, [this](int) { changed(); });
+		connect(audio, &QComboBox::currentIndexChanged, this, [this](int) { changed(); });
+		showQuality();
+
+		/* Gravação. */
+		recordBox = new QWidget(this);
+		auto *rec = new QVBoxLayout(recordBox);
+		rec->setContentsMargins(0, 10, 0, 0);
+		rec->setSpacing(8);
+		rec->addWidget(sectionTitle(moduleText("Out.RecordTitle")));
+		auto *recRow = new QHBoxLayout();
+		recRow->setSpacing(0);
+		recGroup = new QButtonGroup(this);
+		const char *recNames[3][2] = {{"Out.RecSame", "Out.RecSameHint"}, {"Out.RecHigh", "Out.RecHighHint"}, {"Out.RecMax", "Out.RecMaxHint"}};
+		for (int i = 0; i < 3; i++) {
+			auto *b = segment(moduleText(recNames[i][0]) + QStringLiteral("\n") + moduleText(recNames[i][1]), i, 3);
+			recGroup->addButton(b, i);
+			recRow->addWidget(b, 1);
+		}
+		recGroup->button(std::clamp(out.recQuality, 0, 2))->setChecked(true);
+		connect(recGroup, &QButtonGroup::idClicked, this, [this](int) { changed(); });
+		rec->addLayout(recRow);
+
+		auto *recForm = new QFormLayout();
+		auto *pathRow = new QHBoxLayout();
+		path = new QLineEdit(QDir::toNativeSeparators(out.recPath), recordBox);
+		path->setReadOnly(true);
+		auto *change = new QPushButton(moduleText("Out.Change"), recordBox);
+		auto *open = new QPushButton(moduleText("Out.Open"), recordBox);
+		pathRow->addWidget(path, 1);
+		pathRow->addWidget(change);
+		pathRow->addWidget(open);
+		recForm->addRow(moduleText("Out.Folder"), pathRow);
+		format = new QComboBox(recordBox);
+		format->addItem(moduleText("Out.FormatMkv"), QStringLiteral("mkv"));
+		format->addItem(moduleText("Out.FormatMp4"), QStringLiteral("mp4"));
+		if (format->findData(out.recFormat) < 0) {
+			format->addItem(out.recFormat.toUpper(), out.recFormat);
+		}
+		format->setCurrentIndex(format->findData(out.recFormat));
+		recForm->addRow(moduleText("Out.Format"), format);
+		vertical = new QCheckBox(moduleText("Out.RecordVertical"), recordBox);
+		vertical->setChecked(pl_vertical_pref("record"));
+		recForm->addRow(QString(), vertical);
+		auto *fix = new QPushButton(moduleText("Out.Fix"), recordBox);
+		auto *fixRow = new QHBoxLayout();
+		fixRow->addWidget(fix);
+		fixRow->addStretch(1);
+		recForm->addRow(moduleText("Out.Stuck"), fixRow);
+		rec->addLayout(recForm);
+		/* recordBox fica fora deste layout: a janela põe a gravação depois dos destinos. */
+
+		connect(change, &QPushButton::clicked, this, [this]() {
+			QString dir = QFileDialog::getExistingDirectory(this, moduleText("Out.Folder"), out.recPath);
+			if (!dir.isEmpty()) {
+				out.recPath = dir;
+				path->setText(QDir::toNativeSeparators(dir));
+				changed();
+			}
+		});
+		connect(open, &QPushButton::clicked, this, [this]() {
+			QDesktopServices::openUrl(QUrl::fromLocalFile(out.recPath));
+		});
+		connect(format, &QComboBox::currentIndexChanged, this, [this](int) { changed(); });
+		connect(vertical, &QCheckBox::toggled, this, [this](bool) { changed(); });
+		connect(fix, &QPushButton::clicked, this, []() {
+			if (QObject *main = static_cast<QObject *>(obs_frontend_get_main_window())) {
+				QMetaObject::invokeMethod(main, "on_actionRemux_triggered", Qt::QueuedConnection);
+			}
+		});
+	}
+
+	QWidget *recordPart() const { return recordBox; }
+
+	void commit()
+	{
+		out.kbps = bitrate->value();
+		out.encoderId = encoder->currentData().toString();
+		out.preset = preset->currentData().toString();
+		out.audio = audio->currentData().toInt();
+		out.recQuality = recGroup->checkedId() < 0 ? 1 : recGroup->checkedId();
+		out.recFormat = format->currentData().toString();
+		writeOut(out);
+		pl_vertical_set_pref("record", vertical->isChecked());
+	}
+
+private:
+	QLabel *sectionTitle(const QString &text)
+	{
+		auto *label = new QLabel(text, this);
+		label->setStyleSheet(QStringLiteral("color: #8C8C8C; font-size: 11px; letter-spacing: 1px;"));
+		return label;
+	}
+
+	/* Um pedaço da escolha (Leve | Boa | Alta): o marcado fica branco com letra preta. */
+	QPushButton *segment(const QString &text, int index, int count)
+	{
+		auto *b = new QPushButton(text, this);
+		b->setCheckable(true);
+		b->setMinimumHeight(46);
+		QString corners = index == 0 ? QStringLiteral("border-top-left-radius:8px;border-bottom-left-radius:8px;")
+				  : index == count - 1 ? QStringLiteral("border-top-right-radius:8px;border-bottom-right-radius:8px;")
+						       : QString();
+		b->setStyleSheet(QStringLiteral("QPushButton{background:#232323;color:#F2F2F2;border:1px solid #3A3A3A;border-radius:0;%1padding:4px 6px;}"
+						"QPushButton:checked{background:#FFFFFF;color:#141414;}")
+					 .arg(corners));
+		return b;
+	}
+
+	void fillPresets(const QString &want)
+	{
+		QSignalBlocker block(preset);
+		preset->clear();
+		QString id = encoder->currentData().toString();
+		QString key = presetKey(id);
+		obs_properties_t *props = key.isEmpty() ? nullptr : obs_get_encoder_properties(id.toUtf8().constData());
+		obs_property_t *p = props ? obs_properties_get(props, key.toUtf8().constData()) : nullptr;
+		if (p && obs_property_get_type(p) == OBS_PROPERTY_LIST) {
+			for (size_t i = 0; i < obs_property_list_item_count(p); i++) {
+				preset->addItem(QString::fromUtf8(obs_property_list_item_name(p, i)),
+						QString::fromUtf8(obs_property_list_item_string(p, i)));
+			}
+		}
+		if (props) {
+			obs_properties_destroy(props);
+		}
+		QString value = want;
+		if (value.isEmpty()) {
+			obs_data_t *defaults = obs_encoder_defaults(id.toUtf8().constData());
+			if (defaults && !key.isEmpty()) {
+				value = QString::fromUtf8(obs_data_get_string(defaults, key.toUtf8().constData()));
+			}
+			obs_data_release(defaults);
+		}
+		int at = preset->findData(value);
+		preset->setCurrentIndex(at >= 0 ? at : 0);
+		preset->setEnabled(preset->count() > 0);
+	}
+
+	void showQuality()
+	{
+		int kbps = bitrate->value(), at = -1;
+		for (int i = 0; i < 3; i++) {
+			if (QUALITY_KBPS[i] == kbps) {
+				at = i;
+			}
+		}
+		qualityGroup->setExclusive(false);
+		for (int i = 0; i < 3; i++) {
+			qualityGroup->button(i)->setChecked(i == at);
+		}
+		qualityGroup->setExclusive(true);
+		const char *hints[3] = {"Out.LightHint", "Out.GoodHint", "Out.HighHint"};
+		qualityHint->setText(at >= 0 ? moduleText(hints[at])
+					     : moduleText("Out.Custom").arg(mbps(kbps).replace('.', ',')));
+	}
+
+	std::function<void()> changed;
+	OutSettings out;
+	QButtonGroup *qualityGroup = nullptr;
+	QButtonGroup *recGroup = nullptr;
+	QLabel *qualityHint = nullptr;
+	QSpinBox *bitrate = nullptr;
+	QComboBox *encoder = nullptr;
+	QComboBox *preset = nullptr;
+	QComboBox *audio = nullptr;
+	QWidget *recordBox = nullptr;
+	QLineEdit *path = nullptr;
+	QComboBox *format = nullptr;
+	QCheckBox *vertical = nullptr;
+};
+
 QString uploadText(double mbps)
 {
 	if (mbps <= 0.0) {
@@ -451,6 +962,8 @@ QString uploadText(double mbps)
 		text += QStringLiteral("<br><span style='color:%1'>%2</span>")
 				.arg(QString(SOMUN_RED), moduleText("Check.TooMany").arg(marked));
 	}
+	QString suggest = suggestedQuality(mbps);
+	text += QStringLiteral("<br>") + (suggest.isEmpty() ? moduleText("Out.SuggestNone") : moduleText("Out.Suggest").arg(suggest));
 	return text;
 }
 
@@ -844,11 +1357,21 @@ public:
 	{
 		setWindowTitle(moduleText("Destinations.Title"));
 		setAttribute(Qt::WA_DeleteOnClose);
-		setMinimumSize(560, 400);
+		setMinimumSize(600, 560);
+		resize(640, 760);
 		dests = savedDestinations();
 
-		auto *layout = new QVBoxLayout(this);
-		layout->setContentsMargins(16, 16, 16, 16);
+		/* 29/11: qualidade, destinos e gravação numa janela só, com rolagem (tela pequena). */
+		auto *outer = new QVBoxLayout(this);
+		outer->setContentsMargins(0, 0, 0, 16);
+		scroll = new QScrollArea(this);
+		scroll->setWidgetResizable(true);
+		scroll->setFrameShape(QFrame::NoFrame);
+		auto *body = new QWidget(scroll);
+		scroll->setWidget(body);
+		outer->addWidget(scroll, 1);
+		auto *layout = new QVBoxLayout(body);
+		layout->setContentsMargins(16, 16, 16, 8);
 		layout->setSpacing(10);
 
 		/* No alto: a explicação e o botão Conferir (parte G4); embaixo deles, o resultado. */
@@ -861,11 +1384,6 @@ public:
 		check->setToolTip(moduleText("Check.ButtonHelp"));
 		top->addWidget(check, 0, Qt::AlignTop);
 		layout->addLayout(top);
-
-		auto *quality = new QLabel(qualityText(), this);
-		quality->setWordWrap(true);
-		quality->setStyleSheet(QStringLiteral("color: #8C8C8C;"));
-		layout->addWidget(quality);
 
 		auto *result = new QLabel(this);
 		result->setWordWrap(true);
@@ -885,21 +1403,38 @@ public:
 			});
 		});
 
+		outSection = new OutSection(body, [this]() {
+			dirty = true;
+			outDirty = true;
+		});
+		layout->insertWidget(1, outSection);
+
+		auto *destTitle = new QLabel(moduleText("Out.DestTitle"), body);
+		destTitle->setStyleSheet(QStringLiteral("color: #8C8C8C; font-size: 11px; letter-spacing: 1px;"));
+		destTitle->setContentsMargins(0, 8, 0, 0);
+		layout->addWidget(destTitle);
 		list = new DestinationsList(this, dests, [this]() { dirty = true; }, true);
+		list->setMinimumHeight(160);
 		layout->addWidget(list, 1);
+		/* A gravação vem depois dos destinos (como no desenho). */
+		layout->addWidget(outSection->recordPart());
 
 		auto *buttons = new QHBoxLayout();
+		buttons->setContentsMargins(16, 0, 16, 0);
 		buttons->addStretch(1);
 		auto *cancel = new QPushButton(moduleText("Destinations.Cancel"), this);
 		auto *save = new QPushButton(moduleText("Destinations.Save"), this);
 		somun_make_primary(save);
 		buttons->addWidget(cancel);
 		buttons->addWidget(save);
-		layout->addLayout(buttons);
+		outer->addLayout(buttons);
 
 		connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
 		connect(save, &QPushButton::clicked, this, [this]() {
 			pl_multistream_set_all(dests.data(), dests.size());
+			if (outDirty) {
+				outSection->commit();
+			}
 			dirty = false;
 			accept();
 		});
@@ -914,10 +1449,18 @@ public:
 		QDialog::reject();
 	}
 
+	void showRecording()
+	{
+		QTimer::singleShot(0, this, [this]() { scroll->ensureWidgetVisible(outSection->recordPart(), 0, 40); });
+	}
+
 private:
 	std::vector<pl_dest_info> dests;
 	DestinationsList *list = nullptr;
+	OutSection *outSection = nullptr;
+	QScrollArea *scroll = nullptr;
 	bool dirty = false;
+	bool outDirty = false;
 };
 
 QPointer<DestinationsWindow> destinationsWindow;
@@ -1366,6 +1909,14 @@ void pl_destinations_window_open(QWidget *parent)
 	}
 	destinationsWindow = new DestinationsWindow(parent);
 	destinationsWindow->show();
+}
+
+void pl_record_window_open(QWidget *parent)
+{
+	pl_destinations_window_open(parent);
+	if (destinationsWindow) {
+		destinationsWindow->showRecording();
+	}
 }
 
 void pl_destinations_check(QWidget *parent)

@@ -1136,6 +1136,15 @@ public:
 		recordButton->setMinimumHeight(32);
 		recordButton->setFocusPolicy(Qt::NoFocus);
 		connect(recordButton, &QPushButton::clicked, this, []() { toggleRecord(); });
+		/* 29/11: botão direito no Gravar abre "Transmitir e gravar" já na parte da gravação. */
+		recordButton->setContextMenuPolicy(Qt::CustomContextMenu);
+		connect(recordButton, &QPushButton::customContextMenuRequested, this, [this](const QPoint &pos) {
+			QMenu menu(this);
+			QAction *open = menu.addAction(msg("Studio.RecordSettings"));
+			if (menu.exec(recordButton->mapToGlobal(pos)) == open) {
+				pl_record_window_open(this);
+			}
+		});
 		top->addWidget(recordButton);
 		/* Parte H3: pausar a gravação, ao lado do Gravar (só aparece gravando). */
 		pauseButton = new QPushButton(this);
@@ -1155,7 +1164,7 @@ public:
 				box.addButton(msg("Studio.RecordPauseOk"), QMessageBox::RejectRole);
 				box.exec();
 				if (box.clickedButton() == settings) {
-					openSettings();
+					pl_record_window_open(this);
 				}
 				return;
 			}
@@ -1457,6 +1466,7 @@ private:
 		menu.addSeparator();
 
 		QAction *destinations = menu.addAction(msg("Studio.Destinations"));
+		QAction *undo = menu.addAction(msg("Studio.Undo"));
 		QAction *settings = menu.addAction(msg("Studio.Settings"));
 		QAction *toObs = menu.addAction(msg("Studio.ToObs"));
 		QAction *deck = menu.addAction(msg("Deck.Menu"));
@@ -1506,6 +1516,10 @@ private:
 			}
 		} else if (chosen == destinations) {
 			pl_destinations_window_open(this);
+		} else if (chosen == undo) {
+			if (QObject *main = obsWindow()) {
+				QMetaObject::invokeMethod(main, "on_actionMainUndo_triggered", Qt::QueuedConnection);
+			}
 		} else if (chosen == settings) {
 			openSettings();
 		} else if (chosen == toObs) {

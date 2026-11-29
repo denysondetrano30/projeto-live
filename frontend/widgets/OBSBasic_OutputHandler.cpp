@@ -48,6 +48,12 @@ void OBSBasic::ResetOutputs()
 	}
 }
 
+void OBSBasic::PlResetOutputs()
+{
+	ResetOutputs();
+	UpdateIsRecordingPausable();
+}
+
 bool OBSBasic::Active() const
 {
 	if (!outputHandler) {
