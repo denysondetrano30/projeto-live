@@ -1727,7 +1727,8 @@ private:
 		current->setText(text);
 		current->show();
 		use->setText(best >= 0 ? moduleText("Check.Use").arg(levelName(best)) : QString());
-		use->setVisible(best >= 0 && best != now);
+		/* Já está numa qualidade maior que a sugerida e ela cabe: não oferece baixar. */
+		use->setVisible(best >= 0 && best != now && !(fits(kbps) && kbps >= QUALITY_KBPS[best]));
 	}
 
 	QLabel *number = nullptr;
