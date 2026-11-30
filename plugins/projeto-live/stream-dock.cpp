@@ -369,34 +369,33 @@ QStringList keyProblems()
 }
 
 /*
- * Teste de internet (upload), 29/11: 6 conexões ao mesmo tempo para o medidor gratuito da Cloudflare
- * (como o speedtest), por uns 9 s; o primeiro segundo não conta (a conexão ainda está "esquentando").
- * Cada conexão manda 25 MB e recomeça quando termina. `progress` recebe os Mb/s até agora e quanto
- * falta (0..1); `done` recebe o resultado (0 = não conseguiu). `stop` para antes (botão Parar).
- * Nada da pessoa vai junto: só bytes sem significado.
+ * Teste de internet (upload). 30/11: 6 envios ao mesmo tempo para o medidor gratuito da Cloudflare,
+ * cada um na sua linha de trabalho com curl_easy_perform (igual ao curl.exe, que deu 263 Mb/s no PC
+ * dela). Antes era um laço com curl_multi_poll: no Windows ele ficava esperando o tempo todo entre um
+ * pedaço e outro e cada conexão mandava só ~2 Mb/s. Uns 9 s; o primeiro segundo não conta. Cada envio
+ * manda 25 MB e recomeça. `progress` recebe os Mb/s até agora e quanto falta (0..1); `done` recebe o
+ * resultado (0 = não conseguiu); `stop` para antes. Nada da pessoa vai junto: só bytes sem significado.
  */
 struct UploadConn {
-	CURL *curl = nullptr;
-	curl_off_t finished = 0;
-	curl_off_t now = 0;
-	bool dead = false;
+	std::atomic<int64_t> finished{0};
+	std::atomic<int64_t> now{0};
+	std::atomic<bool> dead{false};
+	std::atomic<bool> *quit = nullptr;
 };
 
 size_t uploadRead(char *buffer, size_t size, size_t count, void *)
 {
-	/* Bytes sem significado, copiados de um bloco pronto (rápido; não pode atrasar o envio). */
-	static char block[64 * 1024];
-	static bool ready = false;
-	if (!ready) {
-		for (size_t i = 0; i < sizeof(block); i++) {
-			block[i] = (char)(i * 131 + 7);
+	static const std::vector<char> block = []() {
+		std::vector<char> b(64 * 1024);
+		for (size_t i = 0; i < b.size(); i++) {
+			b[i] = (char)(i * 131 + 7);
 		}
-		ready = true;
-	}
+		return b;
+	}();
 	size_t bytes = size * count;
 	for (size_t done = 0; done < bytes;) {
-		size_t part = std::min(bytes - done, sizeof(block));
-		memcpy(buffer + done, block, part);
+		size_t part = std::min(bytes - done, block.size());
+		memcpy(buffer + done, block.data(), part);
 		done += part;
 	}
 	return bytes;
@@ -404,8 +403,52 @@ size_t uploadRead(char *buffer, size_t size, size_t count, void *)
 
 int uploadProgress(void *param, curl_off_t, curl_off_t, curl_off_t, curl_off_t ulnow)
 {
-	static_cast<UploadConn *>(param)->now = ulnow;
-	return 0;
+	auto *c = static_cast<UploadConn *>(param);
+	c->now = (int64_t)ulnow;
+	return c->quit->load() ? 1 : 0;
+}
+
+void uploadWorker(UploadConn *c, int index)
+{
+	CURL *curl = curl_easy_init();
+	if (!curl) {
+		c->dead = true;
+		return;
+	}
+	curl_easy_setopt(curl, CURLOPT_URL, "https://speed.cloudflare.com/__up");
+	curl_easy_setopt(curl, CURLOPT_POST, 1L);
+	curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE_LARGE, (curl_off_t)25 * 1024 * 1024);
+	curl_easy_setopt(curl, CURLOPT_READFUNCTION, uploadRead);
+	curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
+	curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, uploadProgress);
+	curl_easy_setopt(curl, CURLOPT_XFERINFODATA, c);
+	curl_easy_setopt(curl, CURLOPT_HTTP_VERSION, (long)CURL_HTTP_VERSION_1_1);
+	curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 8L);
+	curl_easy_setopt(curl, CURLOPT_TIMEOUT, 30L);
+	curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+#if defined(_WIN32) && defined(CURLSSLOPT_NATIVE_CA)
+	curl_easy_setopt(curl, CURLOPT_SSL_OPTIONS, (long)CURLSSLOPT_NATIVE_CA);
+#endif
+	while (!c->quit->load()) {
+		c->now = 0;
+		CURLcode result = curl_easy_perform(curl);
+		int64_t sentNow = c->now.load();
+		c->finished += sentNow;
+		c->now = 0;
+		if (c->quit->load()) {
+			break;
+		}
+		long code = 0;
+		curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &code);
+		/* Terminou os 25 MB: recomeça. Erro ou resposta sem enviar quase nada: desiste deste envio. */
+		if (result != CURLE_OK || sentNow < 1024 * 1024) {
+			blog(LOG_INFO, "[projeto-live] Conferir: envio %d parou (curl %d, http %ld, %.1f MB)", index,
+			     (int)result, code, (double)sentNow / 1e6);
+			c->dead = true;
+			break;
+		}
+	}
+	curl_easy_cleanup(curl);
 }
 
 void measureUpload(QPointer<QObject> receiver, std::shared_ptr<std::atomic<bool>> stop,
@@ -424,74 +467,24 @@ void measureUpload(QPointer<QObject> receiver, std::shared_ptr<std::atomic<bool>
 				},
 				Qt::QueuedConnection);
 		};
+		std::atomic<bool> quit{false};
 		UploadConn conns[count];
-		CURLM *multi = curl_multi_init();
-		if (multi) {
-			curl_multi_setopt(multi, CURLMOPT_PIPELINING, (long)CURLPIPE_NOTHING);
-		}
-		for (UploadConn &c : conns) {
-			c.curl = curl_easy_init();
-			if (!c.curl || !multi) {
-				c.dead = true;
-				continue;
-			}
-			curl_easy_setopt(c.curl, CURLOPT_URL, "https://speed.cloudflare.com/__up");
-			curl_easy_setopt(c.curl, CURLOPT_POST, 1L);
-			curl_easy_setopt(c.curl, CURLOPT_POSTFIELDSIZE_LARGE, (curl_off_t)25 * 1024 * 1024);
-			curl_easy_setopt(c.curl, CURLOPT_READFUNCTION, uploadRead);
-			/* 30/11: igual ao curl.exe que deu 263 Mb/s no PC dela: HTTP/1.1, cada uma na sua conexão. */
-			curl_easy_setopt(c.curl, CURLOPT_HTTP_VERSION, (long)CURL_HTTP_VERSION_1_1);
-			curl_easy_setopt(c.curl, CURLOPT_FRESH_CONNECT, 1L);
-			curl_easy_setopt(c.curl, CURLOPT_NOPROGRESS, 0L);
-			curl_easy_setopt(c.curl, CURLOPT_XFERINFOFUNCTION, uploadProgress);
-			curl_easy_setopt(c.curl, CURLOPT_XFERINFODATA, &c);
-			curl_easy_setopt(c.curl, CURLOPT_CONNECTTIMEOUT, 8L);
-			curl_easy_setopt(c.curl, CURLOPT_TIMEOUT, 30L);
-			curl_easy_setopt(c.curl, CURLOPT_NOSIGNAL, 1L);
-#if defined(_WIN32) && defined(CURLSSLOPT_NATIVE_CA)
-			curl_easy_setopt(c.curl, CURLOPT_SSL_OPTIONS, (long)CURLSSLOPT_NATIVE_CA);
-#endif
-			curl_multi_add_handle(multi, c.curl);
+		std::vector<std::thread> workers;
+		for (int i = 0; i < count; i++) {
+			conns[i].quit = &quit;
+			workers.emplace_back(uploadWorker, &conns[i], i);
 		}
 		auto sent = [&conns]() {
 			double sum = 0.0;
 			for (UploadConn &c : conns) {
-				sum += (double)(c.finished + c.now);
+				sum += (double)(c.finished.load() + c.now.load());
 			}
 			return sum;
 		};
 		uint64_t start = os_gettime_ns(), lastReport = 0;
 		double warmBytes = -1.0, warmAt = 0.0, rate = 0.0, elapsed = 0.0;
-		while (multi) {
-			int running = 0;
-			curl_multi_perform(multi, &running);
-			int left = 0;
-			while (CURLMsg *msg = curl_multi_info_read(multi, &left)) {
-				if (msg->msg != CURLMSG_DONE) {
-					continue;
-				}
-				for (UploadConn &c : conns) {
-					if (c.curl != msg->easy_handle) {
-						continue;
-					}
-					long code = 0, version = 0;
-					curl_easy_getinfo(c.curl, CURLINFO_RESPONSE_CODE, &code);
-					curl_easy_getinfo(c.curl, CURLINFO_HTTP_VERSION, &version);
-					blog(LOG_INFO, "[projeto-live] Conferir: conexao %d terminou (curl %d, http %ld, versao %ld, %.1f MB)",
-					     (int)(&c - conns), (int)msg->data.result, code, version, (double)c.now / 1e6);
-					curl_multi_remove_handle(multi, c.curl);
-					/* Terminou os 25 MB: recomeça. Erro ou resposta sem enviar quase nada: desiste dela. */
-					if (msg->data.result == CURLE_OK && c.now >= 1024 * 1024) {
-						c.finished += c.now;
-						c.now = 0;
-						curl_multi_add_handle(multi, c.curl);
-					} else {
-						c.finished += c.now;
-						c.now = 0;
-						c.dead = true;
-					}
-				}
-			}
+		for (;;) {
+			os_sleep_ms(50);
 			uint64_t now = os_gettime_ns();
 			elapsed = (double)(now - start) / 1e9;
 			double bytes = sent();
@@ -511,30 +504,23 @@ void measureUpload(QPointer<QObject> receiver, std::shared_ptr<std::atomic<bool>
 			}
 			bool alive = false;
 			for (UploadConn &c : conns) {
-				alive = alive || !c.dead;
+				alive = alive || !c.dead.load();
 			}
 			if (elapsed >= total || stop->load() || !alive) {
 				break;
 			}
-			curl_multi_poll(multi, nullptr, 0, 100, nullptr);
 		}
-		for (UploadConn &c : conns) {
-			if (c.curl) {
-				if (multi && !c.dead) {
-					curl_multi_remove_handle(multi, c.curl);
-				}
-				curl_easy_cleanup(c.curl);
-			}
+		double finalBytes = sent();
+		quit = true;
+		for (std::thread &w : workers) {
+			w.join();
 		}
-		if (multi) {
-			curl_multi_cleanup(multi);
-		}
-		double result = sent() > 0.0 && elapsed >= 0.3 ? rate : 0.0;
+		double result = finalBytes > 0.0 && elapsed >= 0.3 ? rate : 0.0;
 		for (int i = 0; i < count; i++) {
-			blog(LOG_INFO, "[projeto-live] Conferir: conexao %d mandou %.1f MB%s", i,
-			     (double)(conns[i].finished + conns[i].now) / 1e6, conns[i].dead ? " (desistiu)" : "");
+			blog(LOG_INFO, "[projeto-live] Conferir: envio %d mandou %.1f MB%s", i,
+			     (double)conns[i].finished.load() / 1e6, conns[i].dead.load() ? " (desistiu)" : "");
 		}
-		blog(LOG_INFO, "[projeto-live] Conferir: upload %.1f Mb/s (%.1f s, %d conexoes)", result, elapsed, count);
+		blog(LOG_INFO, "[projeto-live] Conferir: upload %.1f Mb/s (%.1f s, %d envios)", result, elapsed, count);
 		post([done, result]() { done(result); });
 	}).detach();
 }
