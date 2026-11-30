@@ -330,7 +330,7 @@ static void solo_path(struct dstr *out)
 	} else {
 		dstr_copy(&path, ".");
 	}
-	if (path.len && path.array[path.len - 1] != '/' && path.array[path.len - 1] != '\') {
+	if (path.len && path.array[path.len - 1] != '/' && path.array[path.len - 1] != '\\') {
 		dstr_cat(&path, "/");
 	}
 	dstr_cat(&path, name ? name : "gravacao.mp4");
