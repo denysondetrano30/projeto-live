@@ -26,6 +26,7 @@
 
 #include "multistream.h"
 #include "vertical.h"
+#include "vertical-record.h"
 
 #include <obs-frontend-api.h>
 #include <obs-module.h>
@@ -540,11 +541,22 @@ static void dest_stop(struct dest *d)
 	}
 }
 
+/* Marcado e do formato escolhido no topo (30/11: "Só horizontal" não liga os verticais e vice-versa). */
+static bool dest_wanted(const struct pl_dest_info *info)
+{
+	return info->enabled && (info->vertical ? pl_format_vertical() : pl_format_horizontal());
+}
+
+bool pl_multistream_dest_in_format(const struct pl_dest_info *info)
+{
+	return info->vertical ? pl_format_vertical() : pl_format_horizontal();
+}
+
 static void start_all(void)
 {
 	for (size_t i = 0; i < dests.num; i++) {
 		set_paused(dests.array[i], false);
-		if (dests.array[i]->info.enabled) {
+		if (dest_wanted(&dests.array[i]->info)) {
 			dest_start(dests.array[i]);
 		}
 	}
@@ -876,14 +888,14 @@ void pl_multistream_set_all(const struct pl_dest_info *infos, size_t count)
 			struct dest *changed = new_dest(&info);
 			d->info = changed->info;
 			bfree(changed);
-			if (d->info.enabled && active) {
+			if (dest_wanted(&d->info) && active) {
 				dest_start(d);
 			} else {
 				set_state(d, d->info.enabled ? PL_DEST_WAITING : PL_DEST_OFF, NULL);
 			}
 		} else {
 			d = new_dest(&info);
-			if (d->info.enabled && active) {
+			if (dest_wanted(&d->info) && active) {
 				dest_start(d);
 			}
 		}
@@ -907,7 +919,7 @@ int pl_multistream_start(void)
 {
 	size_t enabled = 0;
 	for (size_t i = 0; i < dests.num; i++) {
-		if (dests.array[i]->info.enabled) {
+		if (dest_wanted(&dests.array[i]->info)) {
 			enabled++;
 		}
 	}
@@ -1042,7 +1054,7 @@ uint64_t pl_multistream_seconds(void)
 
 void pl_multistream_retry(size_t index)
 {
-	if (!active || index >= dests.num || !dests.array[index]->info.enabled) {
+	if (!active || index >= dests.num || !dest_wanted(&dests.array[index]->info)) {
 		return;
 	}
 	struct dest *d = dests.array[index];

@@ -20,6 +20,7 @@
 
 #include <obs-frontend-api.h>
 #include <obs-module.h>
+#include <util/config-file.h>
 #include <util/dstr.h>
 #include <util/platform.h>
 
@@ -36,6 +37,9 @@ static obs_encoder_t *video_encoder;
 static obs_encoder_t *own_audio;
 static obs_data_t *prefs;
 static bool loaded;
+/* Gravando só o vertical (formato "Só vertical"). */
+static bool solo;
+static bool solo_paused;
 
 /* ------------------------------------------------------------------------- */
 /* Preferências                                                               */
@@ -55,6 +59,7 @@ static void load_prefs(void)
 	obs_data_set_default_bool(prefs, "transition_own", false);
 	obs_data_set_default_string(prefs, "transition_id", "fade_transition");
 	obs_data_set_default_int(prefs, "transition_ms", 300);
+	obs_data_set_default_string(prefs, "format", "both");
 }
 
 bool pl_vertical_pref(const char *key)
@@ -176,10 +181,12 @@ static void vertical_path(const char *path, const char *folder, struct dstr *out
 	dstr_cat(out, dot);
 }
 
+static bool begin_recording(const char *file, obs_encoder_t *audio, const char *output_id);
+
 static void start_recording(void)
 {
 	release_recording();
-	if (!pl_vertical_pref("record")) {
+	if (!pl_vertical_pref("record") || !pl_format_vertical()) {
 		return;
 	}
 
@@ -206,6 +213,19 @@ static void start_recording(void)
 	obs_data_release(main_settings);
 
 	obs_encoder_t *audio = obs_output_get_audio_encoder(main_output, 0);
+	obs_output_release(main_output);
+	begin_recording(file.array, audio, "ffmpeg_muxer");
+	dstr_free(&file);
+}
+
+/* Prepara e liga a gravação vertical no arquivo `file` (audio NULL = um codificador de som próprio). */
+static bool begin_recording(const char *file, obs_encoder_t *audio, const char *output_id)
+{
+	video_t *video = pl_vertical_get_video();
+	if (!video) {
+		blog(LOG_WARNING, "[projeto-live] gravação vertical: sem tela vertical");
+		return false;
+	}
 	if (!audio) {
 		obs_data_t *settings = obs_data_create();
 		obs_data_set_int(settings, "bitrate", AUDIO_KBPS);
@@ -217,7 +237,6 @@ static void start_recording(void)
 		}
 		audio = own_audio;
 	}
-	obs_output_release(main_output);
 
 	const char *id = pl_best_h264_encoder();
 	obs_data_t *settings = obs_data_create();
@@ -235,27 +254,162 @@ static void start_recording(void)
 	}
 
 	obs_data_t *output_settings = obs_data_create();
-	obs_data_set_string(output_settings, "path", file.array);
-	output = obs_output_create("ffmpeg_muxer", "Projeto Live: gravação vertical", output_settings, NULL);
+	obs_data_set_string(output_settings, "path", file);
+	output = obs_output_create(output_id, "Projeto Live: gravação vertical", output_settings, NULL);
+	if (!output && strcmp(output_id, "ffmpeg_muxer") != 0) {
+		output = obs_output_create("ffmpeg_muxer", "Projeto Live: gravação vertical", output_settings, NULL);
+	}
 	obs_data_release(output_settings);
 
 	if (!output || !video_encoder || !audio) {
 		blog(LOG_WARNING, "[projeto-live] gravação vertical: não foi possível preparar");
 		release_recording();
-		dstr_free(&file);
-		return;
+		return false;
 	}
 
 	obs_output_set_video_encoder(output, video_encoder);
 	obs_output_set_audio_encoder(output, audio, 0);
 	if (obs_output_start(output)) {
-		blog(LOG_INFO, "[projeto-live] gravação vertical em '%s' (%s)", file.array, id);
-	} else {
-		const char *error = obs_output_get_last_error(output);
-		blog(LOG_WARNING, "[projeto-live] gravação vertical não começou: %s", error ? error : "");
-		release_recording();
+		blog(LOG_INFO, "[projeto-live] gravação vertical em '%s' (%s)", file, id);
+		return true;
 	}
+	const char *error = obs_output_get_last_error(output);
+	blog(LOG_WARNING, "[projeto-live] gravação vertical não começou: %s", error ? error : "");
+	release_recording();
+	return false;
+}
+
+/* ------------------------------------------------------------------------- */
+/* Formato e gravação só do vertical (30/11)                                  */
+
+const char *pl_format(void)
+{
+	const char *value = pl_vertical_pref_string("format");
+	if (value && (strcmp(value, "horizontal") == 0 || strcmp(value, "vertical") == 0)) {
+		return value;
+	}
+	return "both";
+}
+
+bool pl_format_horizontal(void)
+{
+	return strcmp(pl_format(), "vertical") != 0;
+}
+
+bool pl_format_vertical(void)
+{
+	return strcmp(pl_format(), "horizontal") != 0;
+}
+
+void pl_format_set(const char *value)
+{
+	if (pl_record_active() || pl_multistream_active()) {
+		return;
+	}
+	pl_vertical_set_pref_string("format", value);
+	blog(LOG_INFO, "[projeto-live] formato: %s", pl_format());
+	pl_vertical_format_changed();
+}
+
+/* A pasta e o nome que o OBS usaria agora (Configurações > Saída), com " (vertical)" no fim. */
+static void solo_path(struct dstr *out)
+{
+	config_t *profile = obs_frontend_get_profile_config();
+	const char *mode = profile ? config_get_string(profile, "Output", "Mode") : NULL;
+	bool advanced = mode && strcmp(mode, "Advanced") == 0;
+	const char *folder = profile ? config_get_string(profile, advanced ? "AdvOut" : "SimpleOutput",
+							 advanced ? "RecFilePath" : "FilePath")
+				     : NULL;
+	const char *pattern = profile ? config_get_string(profile, "Output", "FilenameFormatting") : NULL;
+	char *name = os_generate_formatted_filename("mp4", true,
+						    pattern && *pattern ? pattern : "%CCYY-%MM-%DD %hh-%mm-%ss");
+	struct dstr path = {0};
+	if (folder && *folder) {
+		dstr_copy(&path, folder);
+		os_mkdirs(folder);
+	} else {
+		dstr_copy(&path, ".");
+	}
+	if (path.len && path.array[path.len - 1] != '/' && path.array[path.len - 1] != '\') {
+		dstr_cat(&path, "/");
+	}
+	dstr_cat(&path, name ? name : "gravacao.mp4");
+	bfree(name);
+	vertical_path(path.array, pl_vertical_pref_string("record_folder"), out);
+	dstr_free(&path);
+}
+
+static bool solo_start(void)
+{
+	release_recording();
+	struct dstr file = {0};
+	solo_path(&file);
+	/* MP4 "híbrido": não se perde se o computador travar e já sai em MP4. */
+	bool ok = begin_recording(file.array, NULL, "mp4_output");
 	dstr_free(&file);
+	solo = ok;
+	solo_paused = false;
+	return ok;
+}
+
+static void solo_stop(void)
+{
+	if (output && obs_output_active(output)) {
+		obs_output_stop(output);
+	}
+	solo = false;
+	solo_paused = false;
+}
+
+bool pl_record_solo_active(void)
+{
+	return solo && output && obs_output_active(output);
+}
+
+bool pl_record_active(void)
+{
+	return obs_frontend_recording_active() || pl_record_solo_active();
+}
+
+bool pl_record_paused(void)
+{
+	if (pl_record_solo_active()) {
+		return solo_paused;
+	}
+	return obs_frontend_recording_active() && obs_frontend_recording_paused();
+}
+
+void pl_record_toggle(void)
+{
+	if (pl_record_solo_active()) {
+		solo_stop();
+	} else if (obs_frontend_recording_active()) {
+		obs_frontend_recording_stop();
+	} else if (!pl_format_horizontal()) {
+		solo_start();
+	} else {
+		obs_frontend_recording_start();
+	}
+}
+
+bool pl_record_solo_pause(bool pause)
+{
+	if (!pl_record_solo_active() || solo_paused == pause) {
+		return pl_record_solo_active();
+	}
+	if (!obs_output_pause(output, pause)) {
+		return false;
+	}
+	solo_paused = pause;
+	return true;
+}
+
+obs_output_t *pl_record_output(void)
+{
+	if (pl_record_solo_active()) {
+		return obs_output_get_ref(output);
+	}
+	return obs_frontend_get_recording_output();
 }
 
 static void frontend_event(enum obs_frontend_event event, void *param)
@@ -263,6 +417,7 @@ static void frontend_event(enum obs_frontend_event event, void *param)
 	UNUSED_PARAMETER(param);
 	switch (event) {
 	case OBS_FRONTEND_EVENT_RECORDING_STARTED:
+		solo = false;
 		start_recording();
 		break;
 	case OBS_FRONTEND_EVENT_RECORDING_STOPPING:

@@ -135,6 +135,8 @@ const char *pl_best_h264_encoder(void);
 
 /* Instagram e TikTok são verticais (vale como padrão de destinos antigos e novos). */
 bool pl_multistream_platform_vertical(const char *platform);
+/* O destino é do formato escolhido no topo (horizontal, vertical ou os dois)? */
+bool pl_multistream_dest_in_format(const struct pl_dest_info *info);
 /* Codificadores H.264 que a pessoa pode escolher (sem os antigos e internos). */
 typedef void (*pl_encoder_cb)(void *param, const char *id, const char *name);
 void pl_multistream_enum_encoders(pl_encoder_cb callback, void *param);

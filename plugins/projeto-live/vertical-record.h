@@ -9,6 +9,7 @@
 
 #pragma once
 
+#include <obs.h>
 #include <obs-data.h>
 #include <stdbool.h>
 
@@ -34,6 +35,28 @@ void pl_vertical_set_pref_int(const char *key, int value);
 /* Nova referência (ou NULL). */
 obs_data_t *pl_vertical_pref_obj(const char *key);
 void pl_vertical_set_pref_obj(const char *key, obs_data_t *value);
+
+/*
+ * O formato (30/11): "both" (horizontal + vertical), "horizontal" ou "vertical". O formato fora some
+ * da tela, não transmite, não grava e (o vertical) nem é montado. As cenas são as mesmas nos três.
+ */
+const char *pl_format(void);
+bool pl_format_horizontal(void);
+bool pl_format_vertical(void);
+void pl_format_set(const char *value);
+
+/*
+ * A gravação do somun live: no "Só vertical" grava só o vertical (sem a gravação do OBS); nos
+ * outros, é a gravação do OBS (e o vertical vai junto quando o formato tem vertical).
+ */
+bool pl_record_active(void);
+bool pl_record_paused(void);
+void pl_record_toggle(void);
+/* Pausar/continuar a gravação só do vertical (false = não deu). */
+bool pl_record_solo_pause(bool pause);
+bool pl_record_solo_active(void);
+/* A saída da gravação que está valendo (para o relógio), nova referência ou NULL. */
+obs_output_t *pl_record_output(void);
 
 #ifdef __cplusplus
 }

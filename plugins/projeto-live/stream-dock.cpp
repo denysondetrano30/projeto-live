@@ -356,7 +356,7 @@ QStringList keyProblems()
 	QStringList lines;
 	for (size_t i = 0; i < pl_multistream_count(); i++) {
 		pl_dest_info info;
-		if (!pl_multistream_get(i, &info) || !info.enabled) {
+		if (!pl_multistream_get(i, &info) || !info.enabled || !pl_multistream_dest_in_format(&info)) {
 			continue;
 		}
 		bool problem = false;
@@ -1195,7 +1195,10 @@ private:
 		if (strcmp(info.platform, "custom") != 0 && QString::fromUtf8(info.name) != platformName) {
 			text += QStringLiteral("   ·   ") + platformName;
 		}
-		if (!state.isEmpty()) {
+		if (!pl_multistream_dest_in_format(&info)) {
+			text += QStringLiteral("   ·   ") +
+				moduleText(info.vertical ? "Format.OutVertical" : "Format.OutHorizontal");
+		} else if (!state.isEmpty()) {
 			text += QStringLiteral("   ·   ") + state;
 		} else {
 			bool problem = false;
@@ -1253,7 +1256,10 @@ private:
 				keyTag(dests[index], red);
 			}
 			QString text = rowText(dests[index], state);
-			QBrush brush = red ? QBrush(QColor(SOMUN_RED)) : QBrush();
+			/* Fora do formato escolhido no topo (30/11): cinza, não liga no Transmitir. */
+			QBrush brush = red ? QBrush(QColor(SOMUN_RED))
+				    : !pl_multistream_dest_in_format(&dests[index]) ? QBrush(QColor("#8C8C8C"))
+										   : QBrush();
 			if (item->text() != text || item->foreground() != brush) {
 				QSignalBlocker block(view);
 				item->setText(text);
@@ -1683,7 +1689,7 @@ private:
 		int marked = 0;
 		for (size_t i = 0; i < pl_multistream_count(); i++) {
 			pl_dest_info info;
-			if (pl_multistream_get(i, &info) && info.enabled) {
+			if (pl_multistream_get(i, &info) && info.enabled && pl_multistream_dest_in_format(&info)) {
 				marked++;
 			}
 		}
@@ -2087,7 +2093,7 @@ public:
 		for (size_t i = 0; i < pl_multistream_count(); i++) {
 			pl_dest_info info;
 			pl_dest_status status;
-			if (!pl_multistream_get(i, &info) || !info.enabled) {
+			if (!pl_multistream_get(i, &info) || !info.enabled || !pl_multistream_dest_in_format(&info)) {
 				continue;
 			}
 			pl_multistream_get_status(i, &status);

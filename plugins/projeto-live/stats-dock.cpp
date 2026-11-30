@@ -40,6 +40,7 @@
 
 #include "layout.h"
 #include "multistream.h"
+#include "vertical-record.h"
 #include "phone-video.h"
 #include "pl-sync.h"
 #include "projection-link.h"
@@ -297,7 +298,7 @@ private:
 		size_t count = pl_multistream_count();
 		for (size_t i = 0; i < count; i++) {
 			struct pl_dest_info info;
-			if (!pl_multistream_get(i, &info) || !info.enabled) {
+			if (!pl_multistream_get(i, &info) || !info.enabled || !pl_multistream_dest_in_format(&info)) {
 				continue;
 			}
 			struct pl_dest_status status;
@@ -366,8 +367,8 @@ private:
 		}
 
 		/* Gravação. */
-		if (obs_frontend_recording_active()) {
-			if (!obs_frontend_recording_paused()) {
+		if (pl_record_active()) {
+			if (!pl_record_paused()) {
 				recordedMs += timer->interval();
 			}
 			int seconds = recordedMs / 1000;
@@ -375,7 +376,7 @@ private:
 						.arg(seconds / 3600, 2, 10, QChar('0'))
 						.arg(seconds / 60 % 60, 2, 10, QChar('0'))
 						.arg(seconds % 60, 2, 10, QChar('0'));
-			const char *key = obs_frontend_recording_paused() ? "Stats.RecordingPaused" : "Stats.Recording";
+			const char *key = pl_record_paused() ? "Stats.RecordingPaused" : "Stats.Recording";
 			item(used++)->set(QString::fromUtf8(obs_module_text(key)) + " " + clock, "#e5352b");
 		}
 
@@ -675,7 +676,7 @@ private:
 			Line *line = destLine(used++);
 			line->destination = (int)i;
 			line->setToolTip(QString());
-			if (!streaming || !info.enabled) {
+			if (!streaming || !info.enabled || !pl_multistream_dest_in_format(&info)) {
 				line->set(name, offText, SOMUN_LINE2, false, SOMUN_GRAY2, off);
 				continue;
 			}
@@ -739,15 +740,15 @@ private:
 		}
 
 		/* Gravando (tempo do OBS, pelos quadros), Disco, Processador. */
-		if (obs_frontend_recording_active()) {
-			obs_output_t *output = obs_frontend_get_recording_output();
+		if (pl_record_active()) {
+			obs_output_t *output = pl_record_output();
 			struct obs_video_info ovi;
 			uint64_t seconds = 0;
 			if (output && obs_get_video_info(&ovi) && ovi.fps_num) {
 				seconds = (uint64_t)obs_output_get_total_frames(output) * ovi.fps_den / ovi.fps_num;
 			}
 			obs_output_release(output);
-			const char *key = obs_frontend_recording_paused() ? "Transmission.RecordPaused"
+			const char *key = pl_record_paused() ? "Transmission.RecordPaused"
 									  : "Transmission.Recording";
 			recordLine->set(QString::fromUtf8(obs_module_text(key)), clock(seconds), nullptr, false,
 					nullptr, nullptr);

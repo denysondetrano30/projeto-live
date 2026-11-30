@@ -111,6 +111,7 @@
 #include "transitions-dialog.h"
 #include "vertical-dock.h"
 #include "vertical-pan.h"
+#include "vertical-record.h"
 #include "watch-window.h"
 
 namespace {
@@ -1059,10 +1060,15 @@ private:
 		pl_horizontal_preview_sync(preview->view);
 		program->screen->syncSize();
 		bool studio = obs_frontend_preview_program_mode_active();
-		if (program->isHidden() == studio) {
-			program->setVisible(studio);
-			cutColumn->setCutVisible(studio);
+		/* "Só vertical" (30/11): a Prévia e o No ar horizontais saem; o cortar continua. */
+		bool horizontal = pl_format_horizontal();
+		if (program->isHidden() == (studio && horizontal)) {
+			program->setVisible(studio && horizontal);
 		}
+		if (preview->isHidden() == horizontal) {
+			preview->setVisible(horizontal);
+		}
+		cutColumn->setCutVisible(studio);
 		/* Telas em pé: o No ar em pé quando o vertical está ligado; a Prévia em pé só no modo estúdio. */
 		bool vertical = pl_vertical_program_wanted();
 		if (verticalProgram->isHidden() == vertical) {
@@ -1125,6 +1131,17 @@ public:
 		if (QWidget *badge = pl_account_badge_create(this)) {
 			top->addWidget(badge);
 		}
+		/* 30/11: o formato (Horizontal + vertical / Só horizontal / Só vertical), sempre à vista. */
+		formatButton = new QPushButton(this);
+		formatButton->setFocusPolicy(Qt::NoFocus);
+		formatButton->setCursor(Qt::PointingHandCursor);
+		formatButton->setStyleSheet(QString("QPushButton { background: %1; color: %2; border: 1px solid %3;"
+						    " border-radius: 6px; padding: 3px 10px; }"
+						    "QPushButton:disabled { color: %4; }")
+						    .arg(QString(SOMUN_PANEL2), QString(SOMUN_TEXT), QString(SOMUN_LINE2),
+							 QString(SOMUN_GRAY2)));
+		connect(formatButton, &QPushButton::clicked, this, [this]() { chooseFormat(); });
+		top->addWidget(formatButton);
 		top->addStretch(1);
 		/* Parte H3: aviso de câmera virtual ligada (liga e desliga no "⋯"). */
 		virtualCamLabel = new QLabel(msg("Studio.VirtualCamOn"), this);
@@ -1152,6 +1169,11 @@ public:
 		pauseButton->setFocusPolicy(Qt::NoFocus);
 		pauseButton->setVisible(false);
 		connect(pauseButton, &QPushButton::clicked, this, [this]() {
+			/* Gravando só o vertical: ele mesmo pausa (tem codificador próprio). */
+			if (pl_record_solo_active()) {
+				pl_record_solo_pause(!pl_record_paused());
+				return;
+			}
 			if (!obs_frontend_recording_active()) {
 				return;
 			}
@@ -1565,12 +1587,15 @@ private:
 		/* Modo normal: uma tela só (a do ar, onde se mexe), sem cortar e transição. Com o
 		 * Acompanhar no monitor 2, a Prévia e o No ar ficam só lá (aqui sobra espaço para o resto). */
 		bool studio = obs_frontend_preview_program_mode_active();
-		bool programShown = studio && !imagesAway;
+		/* "Só vertical" (30/11): a Prévia e o No ar horizontais saem da tela. */
+		bool horizontal = pl_format_horizontal();
+		bool programShown = studio && !imagesAway && horizontal;
 		if (program->isHidden() == programShown) {
 			program->setVisible(programShown);
 		}
-		if (preview->isHidden() == !imagesAway) {
-			preview->setVisible(!imagesAway);
+		bool previewShown = !imagesAway && horizontal;
+		if (preview->isHidden() == previewShown) {
+			preview->setVisible(previewShown);
 		}
 		/* Com o Acompanhar, o cortar e a transição ficam só no monitor 2 (entre a Prévia e o No ar). */
 		bool cutHere = studio && !imagesAway;
@@ -1699,7 +1724,21 @@ private:
 		/* A transmissão é a nossa lista de destinos (parte G), não a do OBS. */
 		bool streaming = pl_multistream_active();
 		/* Atualização: não baixa nem oferece no ar. */
-		bool onAir = streaming || obs_frontend_recording_active() || obs_frontend_streaming_active();
+		bool onAir = streaming || pl_record_active() || obs_frontend_streaming_active();
+		/* O formato não muda no ar (derrubaria um destino ou a gravação). */
+		QString format = QString::fromUtf8(pl_format());
+		QString formatText = msg(format == "horizontal" ? "Format.Horizontal"
+					 : format == "vertical" ? "Format.Vertical"
+								: "Format.Both") +
+				     QStringLiteral("  ▾");
+		if (formatButton->text() != formatText) {
+			formatButton->setText(formatText);
+		}
+		bool formatFree = !streaming && !pl_record_active();
+		if (formatButton->isEnabled() != formatFree) {
+			formatButton->setEnabled(formatFree);
+			formatButton->setToolTip(formatFree ? msg("Format.Tip") : msg("Format.Locked"));
+		}
 		pl_updater_set_busy(onAir);
 		bool offerUpdate = !onAir && !updateLater && pl_updater_ready();
 		if (updateButton->isHidden() == offerUpdate) {
@@ -1745,15 +1784,15 @@ private:
 			}
 		}
 
-		bool recording = obs_frontend_recording_active();
+		bool recording = pl_record_active();
 		QString recordText;
 		if (recording) {
-			obs_output_t *output = obs_frontend_get_recording_output();
+			obs_output_t *output = pl_record_output();
 			QString clock = outputClock(output);
 			obs_output_release(output);
 			recordText = clock.isEmpty() ? msg("Studio.Recording")
 						     : msg("Studio.RecordingClock").arg(clock);
-			if (obs_frontend_recording_paused()) {
+			if (pl_record_paused()) {
 				recordText = clock.isEmpty() ? msg("Studio.RecordPausedShort")
 							     : msg("Studio.RecordPaused").arg(clock);
 			}
@@ -1787,7 +1826,7 @@ private:
 		if (!recording) {
 			return;
 		}
-		bool paused = obs_frontend_recording_paused();
+		bool paused = pl_record_paused();
 		QString label = msg(paused ? "Studio.RecordResume" : "Studio.RecordPause");
 		if (pauseButton->text() != label) {
 			pauseButton->setText(label);
@@ -1844,8 +1883,18 @@ private:
 			}
 			/* Sem destino marcado não há para onde transmitir: oferece abrir a janela Destinos. */
 			if (pl_multistream_start() == 0) {
+				/* 30/11: tem destino marcado, mas de outro formato (ex.: só verticais no "Só horizontal"). */
+				bool otherFormat = false;
+				for (size_t i = 0; i < pl_multistream_count(); i++) {
+					pl_dest_info info;
+					if (pl_multistream_get(i, &info) && info.enabled &&
+					    !pl_multistream_dest_in_format(&info)) {
+						otherFormat = true;
+					}
+				}
 				QMessageBox box(QMessageBox::Information, msg("Studio.StreamStart"),
-						msg("Studio.NoDestinations"), QMessageBox::NoButton, this);
+						msg(otherFormat ? "Format.NoDestinations" : "Studio.NoDestinations"),
+						QMessageBox::NoButton, this);
 				QPushButton *open =
 					box.addButton(msg("Studio.OpenDestinations"), QMessageBox::AcceptRole);
 				box.addButton(QMessageBox::Cancel);
@@ -1862,14 +1911,33 @@ private:
 		}
 	}
 
-	static void toggleRecord()
+	/* O menu do formato: as três escolhas com uma linha de explicação cada. */
+	void chooseFormat()
 	{
-		if (obs_frontend_recording_active()) {
-			obs_frontend_recording_stop();
-		} else {
-			obs_frontend_recording_start();
+		if (pl_record_active() || pl_multistream_active()) {
+			return;
+		}
+		QMenu menu(this);
+		const char *values[3] = {"both", "horizontal", "vertical"};
+		const char *names[3] = {"Format.Both", "Format.Horizontal", "Format.Vertical"};
+		const char *hints[3] = {"Format.BothHint", "Format.HorizontalHint", "Format.VerticalHint"};
+		QString now = QString::fromUtf8(pl_format());
+		for (int i = 0; i < 3; i++) {
+			QAction *action = menu.addAction(msg(names[i]) + QStringLiteral("  —  ") + msg(hints[i]));
+			action->setCheckable(true);
+			action->setChecked(now == QString::fromUtf8(values[i]));
+			action->setData(QString::fromUtf8(values[i]));
+		}
+		QAction *chosen = menu.exec(formatButton->mapToGlobal(QPoint(0, formatButton->height())));
+		if (chosen) {
+			QByteArray value = chosen->data().toString().toUtf8();
+			pl_format_set(value.constData());
+			updateTop();
 		}
 	}
+
+	/* 30/11: no "Só vertical" grava só o vertical; nos outros, a gravação de sempre. */
+	static void toggleRecord() { pl_record_toggle(); }
 
 	/* As configurações do OBS (a mesma janela do menu Arquivo > Configurações). */
 	static void openSettings()
@@ -1949,6 +2017,7 @@ private:
 	QWidget *verticalPreviewHolder = nullptr;
 	QPushButton *streamButton = nullptr;
 	QPushButton *recordButton = nullptr;
+	QPushButton *formatButton = nullptr;
 	QPushButton *pauseButton = nullptr;
 	QLabel *virtualCamLabel = nullptr;
 	QTimer *timer = nullptr;

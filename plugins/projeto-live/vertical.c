@@ -1041,6 +1041,12 @@ static void set_on_air(obs_source_t *scene, bool animate)
 	if (!canvas) {
 		return;
 	}
+	/* "Só horizontal" (30/11): a tela vertical fica sem nada, e o computador não monta a imagem. */
+	if (!pl_format_vertical()) {
+		obs_canvas_set_channel(canvas, PL_VERTICAL_PROGRAM_CHANNEL, NULL);
+		pl_vertical_touch();
+		return;
+	}
 	obs_source_t *current = pl_vertical_active_scene(canvas);
 	bool already = current == scene;
 	obs_source_release(current);
@@ -1324,6 +1330,19 @@ static void setup_canvas(void)
 	follow_program(false);
 	/* Ao abrir, a primeira cena entra direto; daqui para a frente, com transição. */
 	ready_to_animate = true;
+}
+
+void pl_vertical_format_changed(void)
+{
+	if (!ready || !canvas) {
+		return;
+	}
+	if (pl_format_vertical() && transition) {
+		/* Voltou: a transição volta para a tela e mostra o que está no ar agora. */
+		obs_canvas_set_channel(canvas, PL_VERTICAL_PROGRAM_CHANNEL, transition);
+	}
+	follow_program(false);
+	pl_vertical_touch();
 }
 
 static void frontend_event(enum obs_frontend_event event, void *param)

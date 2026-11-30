@@ -25,6 +25,8 @@ extern "C" {
 /* Passa a seguir os avisos do OBS (chamado no carregamento do módulo). */
 void pl_vertical_load(void);
 void pl_vertical_unload(void);
+/* O formato mudou (pl_format_set): sem vertical, a tela vertical para de ser montada. */
+void pl_vertical_format_changed(void);
 
 /* A tela vertical (nova referência, ou NULL se ainda não existe). Pode ser chamada de qualquer thread. */
 obs_canvas_t *pl_vertical_get_canvas(void);

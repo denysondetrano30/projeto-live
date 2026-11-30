@@ -2266,5 +2266,6 @@ QWidget *pl_vertical_sources_create(QWidget *parent)
 
 bool pl_vertical_program_wanted(void)
 {
-	return pl_vertical_pref("embed");
+	/* 30/11: quem manda é o formato escolhido no topo (Horizontal + vertical / Só horizontal / Só vertical). */
+	return pl_format_vertical();
 }
