@@ -581,7 +581,7 @@ static void *ndi_thread_main(void *unused)
 			settings.color_format = NDI_COLOR_BGRX_BGRA;
 			settings.bandwidth = NDI_BANDWIDTH_HIGHEST;
 			settings.allow_video_fields = false;
-			settings.p_ndi_recv_name = "Projeto Live (OBS)";
+			settings.p_ndi_recv_name = "somun live";
 			recv = ndi.recv_create_v3(&settings);
 			recv_since = os_gettime_ns();
 			blog(LOG_INFO, "[projeto-live] telão: conectando no NDI \"%s\" %s", name, recv ? "" : "(falhou)");
@@ -932,7 +932,7 @@ static void *vertical_thread_main(void *unused)
 			settings.color_format = NDI_COLOR_BGRX_BGRA;
 			settings.bandwidth = NDI_BANDWIDTH_HIGHEST;
 			settings.allow_video_fields = false;
-			settings.p_ndi_recv_name = "Projeto Live (OBS, vertical)";
+			settings.p_ndi_recv_name = "somun live (vertical)";
 			recv = ndi.recv_create_v3(&settings);
 			recv_since = os_gettime_ns();
 			vlast_video_ns = 0;

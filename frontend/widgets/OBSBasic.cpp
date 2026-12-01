@@ -1983,10 +1983,8 @@ void OBSBasic::UpdateTitleBar()
 	const char *profile = config_get_string(App()->GetUserConfig(), "Basic", "Profile");
 	const char *sceneCollection = config_get_string(App()->GetUserConfig(), "Basic", "SceneCollection");
 
-	name << "OBS ";
-	if (previewProgramMode) {
-		name << "Studio ";
-	}
+	/* somun live (01/12): sem "OBS" no título da janela antiga. */
+	name << "somun live ";
 
 	name << App()->GetVersionString(false);
 	if (safe_mode) {

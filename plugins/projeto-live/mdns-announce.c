@@ -96,7 +96,7 @@ void pl_mdns_computer_name(char *out, size_t size)
 		WideCharToMultiByte(CP_UTF8, 0, name, -1, out, (int)size, NULL, NULL);
 	}
 	if (!out[0]) {
-		snprintf(out, size, "OBS");
+		snprintf(out, size, "somun live");
 	}
 }
 
@@ -178,7 +178,7 @@ void pl_mdns_computer_name(char *out, size_t size)
 		}
 	}
 	if (!out[0]) {
-		snprintf(out, size, "OBS");
+		snprintf(out, size, "somun live");
 	}
 }
 
@@ -229,7 +229,7 @@ void pl_mdns_computer_name(char *out, size_t size)
 		out[size - 1] = 0;
 	}
 	if (!out[0]) {
-		snprintf(out, size, "OBS");
+		snprintf(out, size, "somun live");
 	}
 }
 
