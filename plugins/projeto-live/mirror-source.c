@@ -57,7 +57,9 @@
 /* Conectado mas sem imagem por este tempo: procura a fonte de novo. */
 #define NDI_RECONNECT_NS (4ULL * NS_PER_SEC)
 
+/* 30/11: o tela agora se chama "somun tela" no NDI; o nome antigo continua valendo (tela antigo). */
 #define NDI_NAME_TAG "(Projeto Live - Tel"
+#define NDI_NAME_TAG_NEW "(somun tela"
 
 struct mirror {
 	obs_source_t *self;
@@ -500,7 +502,7 @@ static bool pick_source(void *find, bool vertical, char *name, size_t name_size,
 	int best = -1;
 	for (uint32_t i = 0; i < count; i++) {
 		const char *n = sources[i].p_ndi_name;
-		if (!n || !strstr(n, NDI_NAME_TAG)) {
+		if (!n || (!strstr(n, NDI_NAME_TAG) && !strstr(n, NDI_NAME_TAG_NEW))) {
 			continue;
 		}
 		/* "Projeto Live - Telão vertical" é o telão em pé (18/11). */
