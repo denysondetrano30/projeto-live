@@ -16,6 +16,9 @@ extern "C" {
 /* Põe o assistente em Ferramentas e abre sozinho na primeira vez (sem entrada Mic/Aux). */
 void pl_audio_wizard_load(void);
 
+/* Abre o assistente (botão na página Som das Configurações). */
+void pl_audio_wizard_open(void);
+
 #ifdef __cplusplus
 }
 #endif

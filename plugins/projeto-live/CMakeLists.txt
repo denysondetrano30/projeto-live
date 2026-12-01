@@ -97,6 +97,8 @@ target_sources(
     deck.h
     stream-deck.cpp
     stream-deck.h
+    settings-window.cpp
+    settings-window.h
     relatar.cpp
     relatar.h
     updater.cpp
@@ -122,6 +124,8 @@ target_link_libraries(
     $<$<PLATFORM_ID:Windows>:OBS::w32-pthreads>
     $<$<PLATFORM_ID:Windows>:ws2_32>
     $<$<PLATFORM_ID:Windows>:iphlpapi>
+    $<$<PLATFORM_ID:Windows>:ole32>
+    $<$<PLATFORM_ID:Windows>:uuid>
     $<$<PLATFORM_ID:Linux,FreeBSD,OpenBSD>:${CMAKE_DL_LIBS}>
     $<$<PLATFORM_ID:Linux,FreeBSD,OpenBSD>:m>
     "$<$<PLATFORM_ID:Darwin>:$<LINK_LIBRARY:FRAMEWORK,CoreFoundation.framework>>"

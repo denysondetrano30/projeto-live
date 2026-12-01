@@ -103,6 +103,7 @@
 #include "updater.h"
 #include "deck.h"
 #include "relatar.h"
+#include "settings-window.h"
 #include "source-row.hpp"
 #include "somun-style.h"
 #include "stats-dock.h"
@@ -1574,7 +1575,7 @@ private:
 				QMetaObject::invokeMethod(main, "on_actionMainUndo_triggered", Qt::QueuedConnection);
 			}
 		} else if (chosen == settings) {
-			openSettings();
+			pl_settings_window_open(this);
 		} else if (chosen == toObs) {
 			enterObs();
 		}
@@ -1969,16 +1970,6 @@ private:
 
 	/* 30/11: no "Só vertical" grava só o vertical; nos outros, a gravação de sempre. */
 	static void toggleRecord() { pl_record_toggle(); }
-
-	/* As configurações do OBS (a mesma janela do menu Arquivo > Configurações). */
-	static void openSettings()
-	{
-		QWidget *main = obsWindow();
-		QAction *action = main ? main->findChild<QAction *>("action_Settings") : nullptr;
-		if (action) {
-			action->trigger();
-		}
-	}
 
 	/* Seleciona (no OBS) a fonte que está debaixo do mouse e abre o menu da prévia do OBS, que age
 	 * sobre a fonte selecionada (Transformar, Modo de mescla, Filtros...). Fora de qualquer fonte,

@@ -1797,10 +1797,27 @@ bool OBSBasic::isReadyToClose()
 	return true;
 }
 
+/* somun (01/12): a nossa transmissão (lista de destinos) e a nossa gravação também contam. */
+static bool SomunAtivo()
+{
+	proc_handler_t *ph = obs_get_proc_handler();
+	const char *procs[] = {"somun_stream_status", "somun_record_status"};
+	for (const char *proc : procs) {
+		calldata_t cd;
+		calldata_init(&cd);
+		bool ativo = proc_handler_call(ph, proc, &cd) && calldata_bool(&cd, "active");
+		calldata_free(&cd);
+		if (ativo) {
+			return true;
+		}
+	}
+	return false;
+}
+
 bool OBSBasic::shouldPromptForClose()
 {
 	bool confirmOnExit = config_get_bool(App()->GetUserConfig(), "General", "ConfirmOnExit");
-	if (confirmOnExit && outputHandler && outputHandler->Active() && !clearingFailed) {
+	if (confirmOnExit && ((outputHandler && outputHandler->Active()) || SomunAtivo()) && !clearingFailed) {
 		return true;
 	}
 

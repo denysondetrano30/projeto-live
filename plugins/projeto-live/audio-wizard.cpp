@@ -644,3 +644,8 @@ void pl_audio_wizard_load(void)
 	obs_frontend_add_tools_menu_item(name.constData(), menuClicked, nullptr);
 	obs_frontend_add_event_callback(frontendEvent, nullptr);
 }
+
+void pl_audio_wizard_open(void)
+{
+	openWizard();
+}
