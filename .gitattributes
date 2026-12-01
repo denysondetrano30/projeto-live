@@ -7,3 +7,6 @@
 *.vcxproj.filters text eol=crlf
 
 cmake/ALL_BUILD.vcxproj.user.in text eol=crlf
+
+# somun: remendos aplicados com git apply ficam sem conversão de fim de linha
+.github/patches/*.patch -text
