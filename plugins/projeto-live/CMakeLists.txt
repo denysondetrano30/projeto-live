@@ -95,6 +95,8 @@ target_sources(
     roteiro-strip.h
     deck.cpp
     deck.h
+    stream-deck.cpp
+    stream-deck.h
     relatar.cpp
     relatar.h
     updater.cpp

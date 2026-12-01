@@ -1168,30 +1168,7 @@ public:
 		pauseButton->setMinimumHeight(32);
 		pauseButton->setFocusPolicy(Qt::NoFocus);
 		pauseButton->setVisible(false);
-		connect(pauseButton, &QPushButton::clicked, this, [this]() {
-			/* Gravando só o vertical: ele mesmo pausa (tem codificador próprio). */
-			if (pl_record_solo_active()) {
-				pl_record_solo_pause(!pl_record_paused());
-				return;
-			}
-			if (!obs_frontend_recording_active()) {
-				return;
-			}
-			if (!obs_frontend_recording_paused() && !recordingPausable()) {
-				QMessageBox box(this);
-				box.setWindowTitle(msg("Studio.RecordPause"));
-				box.setText(msg("Studio.RecordPauseCant"));
-				QPushButton *settings =
-					box.addButton(msg("Studio.RecordPauseSettings"), QMessageBox::AcceptRole);
-				box.addButton(msg("Studio.RecordPauseOk"), QMessageBox::RejectRole);
-				box.exec();
-				if (box.clickedButton() == settings) {
-					pl_record_window_open(this);
-				}
-				return;
-			}
-			obs_frontend_recording_pause(!obs_frontend_recording_paused());
-		});
+		connect(pauseButton, &QPushButton::clicked, this, [this]() { togglePause(); });
 		top->addWidget(pauseButton);
 		streamButton = new QPushButton(this);
 		streamButton->setMinimumHeight(32);
@@ -1428,6 +1405,60 @@ protected:
 		if (QWidget *main = obsWindow()) {
 			QMetaObject::invokeMethod(main, "close", Qt::QueuedConnection);
 		}
+	}
+
+public:
+	/* 01/12: Stream Deck/Companion — o mesmo que clicar no Transmitir, no Gravar e no Pausar. */
+	void deckStream(const std::string &acao)
+	{
+		bool noAr = pl_multistream_active();
+		if ((acao == "start" && noAr) || (acao == "stop" && !noAr)) {
+			return;
+		}
+		toggleStream();
+	}
+	void deckRecord(const std::string &acao)
+	{
+		bool gravando = pl_record_active();
+		bool pausado = pl_record_paused();
+		if (acao == "start" || acao == "stop" || acao == "toggle") {
+			if ((acao == "start" && gravando) || (acao == "stop" && !gravando)) {
+				return;
+			}
+			toggleRecord();
+			return;
+		}
+		if (!gravando || (acao == "pause" && pausado) || (acao == "resume" && !pausado)) {
+			return;
+		}
+		togglePause();
+	}
+
+	/* O Pausar da gravação. */
+	void togglePause()
+	{
+		/* Gravando só o vertical: ele mesmo pausa (tem codificador próprio). */
+		if (pl_record_solo_active()) {
+			pl_record_solo_pause(!pl_record_paused());
+			return;
+		}
+		if (!obs_frontend_recording_active()) {
+			return;
+		}
+		if (!obs_frontend_recording_paused() && !recordingPausable()) {
+			QMessageBox box(this);
+			box.setWindowTitle(msg("Studio.RecordPause"));
+			box.setText(msg("Studio.RecordPauseCant"));
+			QPushButton *settings =
+				box.addButton(msg("Studio.RecordPauseSettings"), QMessageBox::AcceptRole);
+			box.addButton(msg("Studio.RecordPauseOk"), QMessageBox::RejectRole);
+			box.exec();
+			if (box.clickedButton() == settings) {
+				pl_record_window_open(this);
+			}
+			return;
+		}
+		obs_frontend_recording_pause(!obs_frontend_recording_paused());
 	}
 
 public:
@@ -2150,6 +2181,35 @@ void frontendEvent(enum obs_frontend_event event, void *)
 void pl_studio_cut()
 {
 	cutFromAnywhere();
+}
+
+/* 01/12: Stream Deck/Companion (stream-deck.cpp). Sem a nossa janela (Modo OBS), liga/para direto. */
+void pl_studio_deck_stream(const char *acao)
+{
+	std::string a = acao ? acao : "toggle";
+	if (studioWindow) {
+		studioWindow->deckStream(a);
+		return;
+	}
+	bool noAr = pl_multistream_active();
+	if (!noAr && a != "stop") {
+		pl_multistream_start();
+	} else if (noAr && a != "start") {
+		pl_multistream_stop();
+	}
+}
+
+void pl_studio_deck_record(const char *acao)
+{
+	std::string a = acao ? acao : "toggle";
+	if (studioWindow) {
+		studioWindow->deckRecord(a);
+		return;
+	}
+	bool gravando = pl_record_active();
+	if ((a == "toggle") || (a == "start" && !gravando) || (a == "stop" && gravando)) {
+		pl_record_toggle();
+	}
 }
 
 void pl_studio_window_enter_live(void)

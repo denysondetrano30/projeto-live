@@ -396,6 +396,10 @@ jobs:
           submodules: recursive
           fetch-depth: 0
 
+      # somun live (01/12): Stream Deck/Companion ligam o nosso Transmitir e Gravar (obs-websocket é submódulo).
+      - name: Remendo do obs-websocket (somun)
+        run: git -C plugins/obs-websocket apply --whitespace=nowarn ../../.github/patches/obs-websocket-somun.patch
+
       - name: Build OBS Studio 🧱
         uses: ./.github/actions/build-obs
         env:

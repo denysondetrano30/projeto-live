@@ -1,0 +1,309 @@
+diff --git a/src/eventhandler/EventHandler.cpp b/src/eventhandler/EventHandler.cpp
+index dd789a8..9ddb376 100644
+--- a/src/eventhandler/EventHandler.cpp
++++ b/src/eventhandler/EventHandler.cpp
+@@ -439,6 +439,18 @@ void EventHandler::FrontendFinishedLoadingMultiHandler()
+ 	blog_debug(
+ 		"[EventHandler::FrontendFinishedLoadingMultiHandler] OBS has finished loading. Connecting final handlers and enabling events...");
+ 
++	// somun live (01/12): o plugin projeto-live já carregou e declarou os sinais do nosso Transmitir/Gravar.
++	{
++		calldata_t cd = {0};
++		bool temSomun = proc_handler_call(obs_get_proc_handler(), "somun_stream_status", &cd);
++		calldata_free(&cd);
++		signal_handler_t *sh = obs_get_signal_handler();
++		if (temSomun && sh) {
++			coreSignals.emplace_back(sh, "somun_stream_state", HandleSomunStreamState, this);
++			coreSignals.emplace_back(sh, "somun_record_state", HandleSomunRecordState, this);
++		}
++	}
++
+ 	// Enumerate all scene transitions and connect each one
+ 	{
+ 		obs_frontend_source_list transitions = {};
+diff --git a/src/eventhandler/EventHandler.h b/src/eventhandler/EventHandler.h
+index 7d32cf1..433950b 100644
+--- a/src/eventhandler/EventHandler.h
++++ b/src/eventhandler/EventHandler.h
+@@ -168,6 +168,9 @@ private:
+ 	void HandleStreamStateChanged(ObsOutputState state);
+ 	void HandleRecordStateChanged(ObsOutputState state);
+ 	static void HandleRecordFileChanged(void *param, calldata_t *data); // Direct callback
++	// somun live (01/12): o nosso Transmitir/Gravar avisam o Stream Deck/Companion
++	static void HandleSomunStreamState(void *param, calldata_t *data);
++	static void HandleSomunRecordState(void *param, calldata_t *data);
+ 	void HandleReplayBufferStateChanged(ObsOutputState state);
+ 	void HandleVirtualcamStateChanged(ObsOutputState state);
+ 	void HandleReplayBufferSaved();
+diff --git a/src/eventhandler/EventHandler_Outputs.cpp b/src/eventhandler/EventHandler_Outputs.cpp
+index 9184691..9ee0092 100644
+--- a/src/eventhandler/EventHandler_Outputs.cpp
++++ b/src/eventhandler/EventHandler_Outputs.cpp
+@@ -74,6 +74,31 @@ void EventHandler::HandleStreamStateChanged(ObsOutputState state)
+  * @api events
+  * @category outputs
+  */
++static ObsOutputState SomunEstadoParaSaida(const char *estado)
++{
++	std::string e = estado ? estado : "";
++	if (e == "started")
++		return OBS_WEBSOCKET_OUTPUT_STARTED;
++	if (e == "paused")
++		return OBS_WEBSOCKET_OUTPUT_PAUSED;
++	if (e == "resumed")
++		return OBS_WEBSOCKET_OUTPUT_RESUMED;
++	return OBS_WEBSOCKET_OUTPUT_STOPPED;
++}
++
++// somun live (01/12): sinais "somun_stream_state" / "somun_record_state" do plugin projeto-live.
++void EventHandler::HandleSomunStreamState(void *param, calldata_t *data)
++{
++	auto eventHandler = static_cast<EventHandler *>(param);
++	eventHandler->HandleStreamStateChanged(SomunEstadoParaSaida(calldata_string(data, "state")));
++}
++
++void EventHandler::HandleSomunRecordState(void *param, calldata_t *data)
++{
++	auto eventHandler = static_cast<EventHandler *>(param);
++	eventHandler->HandleRecordStateChanged(SomunEstadoParaSaida(calldata_string(data, "state")));
++}
++
+ void EventHandler::HandleRecordStateChanged(ObsOutputState state)
+ {
+ 	json eventData;
+diff --git a/src/requesthandler/RequestHandler_Record.cpp b/src/requesthandler/RequestHandler_Record.cpp
+index e2ad3e2..ca0d7fd 100644
+--- a/src/requesthandler/RequestHandler_Record.cpp
++++ b/src/requesthandler/RequestHandler_Record.cpp
+@@ -18,6 +18,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
+ */
+ 
+ #include "RequestHandler.h"
++#include "SomunPonte.h"
+ 
+ /**
+  * Gets the status of the record output.
+@@ -44,6 +45,13 @@ RequestResult RequestHandler::GetRecordStatus(const Request &)
+ 	json responseData;
+ 	responseData["outputActive"] = obs_output_active(recordOutput);
+ 	responseData["outputPaused"] = obs_output_paused(recordOutput);
++	SomunEstado somun;
++	if (SomunEstadoDe("somun_record_status", somun)) {
++		responseData["outputActive"] = somun.active;
++		responseData["outputPaused"] = somun.paused;
++		if (somun.durationMs > 0)
++			outputDuration = (uint64_t)somun.durationMs;
++	}
+ 	responseData["outputTimecode"] = Utils::Obs::StringHelper::DurationToTimecode(outputDuration);
+ 	responseData["outputDuration"] = outputDuration;
+ 	responseData["outputBytes"] = (uint64_t)obs_output_get_total_bytes(recordOutput);
+@@ -66,6 +74,12 @@ RequestResult RequestHandler::GetRecordStatus(const Request &)
+ RequestResult RequestHandler::ToggleRecord(const Request &)
+ {
+ 	json responseData;
++	SomunEstado somun;
++	if (SomunEstadoDe("somun_record_status", somun)) {
++		SomunPedir("somun_record_request", "toggle");
++		responseData["outputActive"] = !somun.active;
++		return RequestResult::Success(responseData);
++	}
+ 	if (obs_frontend_recording_active()) {
+ 		obs_frontend_recording_stop();
+ 		responseData["outputActive"] = false;
+@@ -89,6 +103,14 @@ RequestResult RequestHandler::ToggleRecord(const Request &)
+  */
+ RequestResult RequestHandler::StartRecord(const Request &)
+ {
++	SomunEstado somun;
++	if (SomunEstadoDe("somun_record_status", somun)) {
++		if (somun.active)
++			return RequestResult::Error(RequestStatus::OutputRunning);
++		SomunPedir("somun_record_request", "start");
++		return RequestResult::Success();
++	}
++
+ 	if (obs_frontend_recording_active())
+ 		return RequestResult::Error(RequestStatus::OutputRunning);
+ 
+@@ -112,6 +134,16 @@ RequestResult RequestHandler::StartRecord(const Request &)
+  */
+ RequestResult RequestHandler::StopRecord(const Request &)
+ {
++	SomunEstado somun;
++	if (SomunEstadoDe("somun_record_status", somun)) {
++		if (!somun.active)
++			return RequestResult::Error(RequestStatus::OutputNotRunning);
++		SomunPedir("somun_record_request", "stop");
++		json responseData;
++		responseData["outputPath"] = "";
++		return RequestResult::Success(responseData);
++	}
++
+ 	if (!obs_frontend_recording_active())
+ 		return RequestResult::Error(RequestStatus::OutputNotRunning);
+ 
+@@ -137,6 +169,12 @@ RequestResult RequestHandler::StopRecord(const Request &)
+ RequestResult RequestHandler::ToggleRecordPause(const Request &)
+ {
+ 	json responseData;
++	SomunEstado somun;
++	if (SomunEstadoDe("somun_record_status", somun)) {
++		SomunPedir("somun_record_request", "toggle_pause");
++		responseData["outputPaused"] = !somun.paused;
++		return RequestResult::Success(responseData);
++	}
+ 	if (obs_frontend_recording_paused()) {
+ 		obs_frontend_recording_pause(false);
+ 		responseData["outputPaused"] = false;
+@@ -160,6 +198,14 @@ RequestResult RequestHandler::ToggleRecordPause(const Request &)
+  */
+ RequestResult RequestHandler::PauseRecord(const Request &)
+ {
++	SomunEstado somun;
++	if (SomunEstadoDe("somun_record_status", somun)) {
++		if (somun.paused)
++			return RequestResult::Error(RequestStatus::OutputPaused);
++		SomunPedir("somun_record_request", "pause");
++		return RequestResult::Success();
++	}
++
+ 	if (obs_frontend_recording_paused())
+ 		return RequestResult::Error(RequestStatus::OutputPaused);
+ 
+@@ -181,6 +227,14 @@ RequestResult RequestHandler::PauseRecord(const Request &)
+  */
+ RequestResult RequestHandler::ResumeRecord(const Request &)
+ {
++	SomunEstado somun;
++	if (SomunEstadoDe("somun_record_status", somun)) {
++		if (!somun.paused)
++			return RequestResult::Error(RequestStatus::OutputNotPaused);
++		SomunPedir("somun_record_request", "resume");
++		return RequestResult::Success();
++	}
++
+ 	if (!obs_frontend_recording_paused())
+ 		return RequestResult::Error(RequestStatus::OutputNotPaused);
+ 
+diff --git a/src/requesthandler/RequestHandler_Stream.cpp b/src/requesthandler/RequestHandler_Stream.cpp
+index 35936d0..8a2c34a 100644
+--- a/src/requesthandler/RequestHandler_Stream.cpp
++++ b/src/requesthandler/RequestHandler_Stream.cpp
+@@ -18,6 +18,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
+ */
+ 
+ #include "RequestHandler.h"
++#include "SomunPonte.h"
+ 
+ /**
+  * Gets the status of the stream output.
+@@ -40,6 +41,20 @@ with this program. If not, see <https://www.gnu.org/licenses/>
+  */
+ RequestResult RequestHandler::GetStreamStatus(const Request &)
+ {
++	SomunEstado somun;
++	if (SomunEstadoDe("somun_stream_status", somun)) {
++		json responseData;
++		responseData["outputActive"] = somun.active;
++		responseData["outputReconnecting"] = false;
++		responseData["outputTimecode"] = Utils::Obs::StringHelper::DurationToTimecode((uint64_t)somun.durationMs);
++		responseData["outputDuration"] = somun.durationMs;
++		responseData["outputCongestion"] = 0.0f;
++		responseData["outputBytes"] = 0;
++		responseData["outputSkippedFrames"] = 0;
++		responseData["outputTotalFrames"] = 0;
++		return RequestResult::Success(responseData);
++	}
++
+ 	OBSOutputAutoRelease streamOutput = obs_frontend_get_streaming_output();
+ 
+ 	uint64_t outputDuration = Utils::Obs::NumberHelper::GetOutputDuration(streamOutput);
+@@ -76,6 +91,12 @@ RequestResult RequestHandler::GetStreamStatus(const Request &)
+ RequestResult RequestHandler::ToggleStream(const Request &)
+ {
+ 	json responseData;
++	SomunEstado somun;
++	if (SomunEstadoDe("somun_stream_status", somun)) {
++		SomunPedir("somun_stream_request", "toggle");
++		responseData["outputActive"] = !somun.active;
++		return RequestResult::Success(responseData);
++	}
+ 	if (obs_frontend_streaming_active()) {
+ 		obs_frontend_streaming_stop();
+ 		responseData["outputActive"] = false;
+@@ -99,6 +120,14 @@ RequestResult RequestHandler::ToggleStream(const Request &)
+  */
+ RequestResult RequestHandler::StartStream(const Request &)
+ {
++	SomunEstado somun;
++	if (SomunEstadoDe("somun_stream_status", somun)) {
++		if (somun.active)
++			return RequestResult::Error(RequestStatus::OutputRunning);
++		SomunPedir("somun_stream_request", "start");
++		return RequestResult::Success();
++	}
++
+ 	if (obs_frontend_streaming_active())
+ 		return RequestResult::Error(RequestStatus::OutputRunning);
+ 
+@@ -120,6 +149,14 @@ RequestResult RequestHandler::StartStream(const Request &)
+  */
+ RequestResult RequestHandler::StopStream(const Request &)
+ {
++	SomunEstado somun;
++	if (SomunEstadoDe("somun_stream_status", somun)) {
++		if (!somun.active)
++			return RequestResult::Error(RequestStatus::OutputNotRunning);
++		SomunPedir("somun_stream_request", "stop");
++		return RequestResult::Success();
++	}
++
+ 	if (!obs_frontend_streaming_active())
+ 		return RequestResult::Error(RequestStatus::OutputNotRunning);
+ 
+diff --git a/src/requesthandler/SomunPonte.h b/src/requesthandler/SomunPonte.h
+new file mode 100644
+index 0000000..7475968
+--- /dev/null
++++ b/src/requesthandler/SomunPonte.h
+@@ -0,0 +1,40 @@
++/*
++ * somun live (01/12): Stream Deck e Companion falam com o live por aqui (obs-websocket). Os pedidos de
++ * transmissão e gravação vão para o NOSSO Transmitir/Gravar, que o plugin projeto-live registra como
++ * procedimentos no libobs ("somun_stream_*", "somun_record_*"). Sem o plugin, fica como o original.
++ */
++
++#pragma once
++
++#include <obs.h>
++#include <callback/calldata.h>
++#include <callback/proc.h>
++
++struct SomunEstado {
++	bool active = false;
++	bool paused = false;
++	long long durationMs = 0;
++};
++
++/* Pergunta o estado ao plugin; false se o plugin não estiver carregado. */
++static inline bool SomunEstadoDe(const char *proc, SomunEstado &estado)
++{
++	calldata_t cd = {0};
++	bool ok = proc_handler_call(obs_get_proc_handler(), proc, &cd);
++	if (ok) {
++		estado.active = calldata_bool(&cd, "active");
++		estado.paused = calldata_bool(&cd, "paused");
++		estado.durationMs = calldata_int(&cd, "duration_ms");
++	}
++	calldata_free(&cd);
++	return ok;
++}
++
++/* Pede uma ação ("toggle", "start", "stop", "pause", "resume", "toggle_pause"); vira o clique no botão do live. */
++static inline void SomunPedir(const char *proc, const char *acao)
++{
++	calldata_t cd = {0};
++	calldata_set_string(&cd, "action", acao);
++	proc_handler_call(obs_get_proc_handler(), proc, &cd);
++	calldata_free(&cd);
++}

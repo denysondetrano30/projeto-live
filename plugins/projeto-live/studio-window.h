@@ -32,4 +32,7 @@ class QWidget;
 QWidget *pl_studio_screens_create(QWidget *parent);
 /* O "Cortar" da mesa (o deck pelo celular usa). */
 void pl_studio_cut();
+/* 01/12: Stream Deck/Companion: "toggle", "start", "stop" (e "pause", "resume", "toggle_pause" na gravação). */
+void pl_studio_deck_stream(const char *acao);
+void pl_studio_deck_record(const char *acao);
 #endif
