@@ -2,9 +2,9 @@
  * somun live (01/12): as nossas janelas de Propriedades e de Filtros das entradas.
  *
  * Decisões dela (01/12):
- *  - Propriedades simplificadas: só o principal de cada tipo de entrada; "Ajustes avançados" no pé
- *    abre a janela completa (provisório, como o Layout clássico). Tipos fora da lista abrem direto a
- *    janela completa.
+ *  - Propriedades: o principal de cada tipo em cima e o resto numa seção "Mais opções" (fechada, abre
+ *    com um clique). Revisto por ela 02/12: as nossas janelas têm TODAS as funções e as antigas vão
+ *    sendo desligadas; sem link para a janela antiga. Tipos fora da lista mostram tudo aberto.
  *  - Filtros: uma lista só (som e imagem juntos) à esquerda, com caixinha de liga/desliga e arrastar
  *    para reordenar; prévia da imagem; os ajustes do filtro escolhido embaixo da prévia. O "+" mostra
  *    Cor, Recorte, Fundo verde, Tirar ruído, Segurar picos, Ganho e Compressor; o resto em "Mais
@@ -50,6 +50,7 @@
 #include <QPushButton>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QSignalBlocker>
 #include <QStandardItemModel>
 #include <QSlider>
 #include <QSpinBox>
@@ -94,6 +95,14 @@ const std::map<std::string, std::vector<std::string>> &mainKeys()
 		{"browser_source", {"url"}},
 		{"monitor_capture", {"monitor_id", "monitor"}},
 		{"window_capture", {"window"}},
+		/* Filtros (o principal de cada um; o resto em "Mais opções"). */
+		{"color_filter", {"brightness", "contrast", "saturation"}},
+		{"crop_filter", {"left", "top", "right", "bottom"}},
+		{"chroma_key_filter", {"key_color_type", "key_color", "similarity", "smoothness"}},
+		{"noise_suppress_filter", {"method", "suppress_level"}},
+		{"limiter_filter", {"threshold", "release_time"}},
+		{"gain_filter", {"db"}},
+		{"compressor_filter", {"ratio", "threshold"}},
 	};
 	return keys;
 }
@@ -130,17 +139,6 @@ QPushButton *primaryButton(const QString &text, QWidget *parent)
 	return save;
 }
 
-QPushButton *advancedLink(QWidget *parent)
-{
-	auto *advanced = new QPushButton(msg("Settings.Advanced"), parent);
-	advanced->setFlat(true);
-	advanced->setCursor(Qt::PointingHandCursor);
-	advanced->setToolTip(msg("Settings.AdvancedHint"));
-	advanced->setStyleSheet(QStringLiteral(
-		"QPushButton { border: none; background: transparent; color: #8C8C8C; text-decoration: underline; padding: 0; }"
-		"QPushButton:hover { color: #F2F2F2; }"));
-	return advanced;
-}
 
 /* Cor do OBS (0xAABBGGRR) <-> QColor. */
 QColor toQColor(long long value)
@@ -192,6 +190,7 @@ private:
 	bool filtered = false;
 	int shownCount = 0;
 	bool rebuildQueued = false;
+	bool moreOpen = false;
 
 	/* Pede as propriedades de novo à fonte (depois de um botão, que pode mudar textos). */
 	void reload()
@@ -248,19 +247,68 @@ private:
 		shownCount = 0;
 		if (props) {
 			obs_data_t *settings = obs_source_get_settings(source);
-			addAll(props, column, settings, true);
+			if (!filtered) {
+				addAll(props, column, settings, SHOW_ALL);
+			} else {
+				/* O principal em cima; o resto numa seção "Mais opções" que abre com um clique. */
+				addAll(props, column, settings, SHOW_MAIN);
+				int before = shownCount;
+				auto *more = new QWidget();
+				auto *moreColumn = new QVBoxLayout(more);
+				moreColumn->setContentsMargins(0, 4, 0, 0);
+				moreColumn->setSpacing(12);
+				addAll(props, moreColumn, settings, SHOW_REST);
+				if (shownCount > before) {
+					auto *toggle = new QPushButton();
+					toggle->setFlat(true);
+					toggle->setCursor(Qt::PointingHandCursor);
+					toggle->setStyleSheet(QStringLiteral(
+						"QPushButton { border: none; background: transparent; color: #A8A8A8;"
+						" text-align: left; padding: 6px 0; font-weight: 600; }"
+						"QPushButton:hover { color: #FFFFFF; }"));
+					auto paint = [toggle, more](bool open) {
+						toggle->setText(msg("SourceWin.MoreOptions") +
+								(open ? QStringLiteral("  \u25BE") : QStringLiteral("  \u25B8")));
+						more->setVisible(open);
+					};
+					paint(moreOpen);
+					connect(toggle, &QPushButton::clicked, this, [this, paint]() {
+						moreOpen = !moreOpen;
+						paint(moreOpen);
+					});
+					if (before > 0) {
+						auto *line = new QFrame();
+						line->setFixedHeight(1);
+						line->setStyleSheet(QStringLiteral("background: #2A2A2A;"));
+						column->addWidget(line);
+					}
+					column->addWidget(toggle);
+					column->addWidget(more);
+				} else {
+					delete more;
+				}
+			}
 			obs_data_release(settings);
+		}
+		if (shownCount == 0) {
+			auto *none = new QLabel(msg("SourceWin.NoSettings"));
+			none->setStyleSheet(QStringLiteral("color: #8C8C8C;"));
+			column->addWidget(none);
 		}
 		column->addStretch(1);
 		setWidget(page); /* apaga a página antiga */
 	}
 
-	void addAll(obs_properties_t *group, QVBoxLayout *column, obs_data_t *settings, bool top)
+	enum { SHOW_ALL, SHOW_MAIN, SHOW_REST };
+
+	void addAll(obs_properties_t *group, QVBoxLayout *column, obs_data_t *settings, int mode)
 	{
 		obs_property_t *p = obs_properties_first(group);
 		while (p) {
 			const char *name = obs_property_name(p);
-			bool ok = obs_property_visible(p) && (!top || !filtered || allowed.count(name ? name : ""));
+			bool isMain = allowed.count(name ? name : "") > 0;
+			bool ok = obs_property_visible(p) &&
+				  (mode == SHOW_ALL || (mode == SHOW_MAIN && isMain) || (mode == SHOW_REST && !isMain));
 			if (ok) {
 				addOne(p, column, settings);
 			}
@@ -352,8 +400,13 @@ private:
 		case OBS_PROPERTY_GROUP:
 			addGroup(p, column, settings);
 			break;
+		case OBS_PROPERTY_EDITABLE_LIST:
+			addEditableList(p, column, settings);
+			break;
 		default:
-			/* Os tipos raros (lista editável, quadros por segundo) ficam nos Ajustes avançados. */
+			/* Quadros por segundo (raro nas entradas) ainda não tem desenho nosso. */
+			blog(LOG_INFO, "[projeto-live] propriedade '%s' sem desenho nosso (tipo %d)", name ? name : "",
+			     (int)obs_property_get_type(p));
 			break;
 		}
 	}
@@ -730,6 +783,130 @@ private:
 		addRow(p, column, wrap);
 	}
 
+	/* Lista de itens (ex.: arquivos de uma apresentação de imagens): caixinha mostra/esconde, arrastar
+	 * reordena, duplo clique edita, "+ Adicionar" e "Tirar". */
+	void addEditableList(obs_property_t *p, QVBoxLayout *column, obs_data_t *settings)
+	{
+		const char *name = obs_property_name(p);
+		auto *wrap = new QWidget();
+		auto *v = new QVBoxLayout(wrap);
+		v->setContentsMargins(0, 0, 0, 0);
+		v->setSpacing(6);
+		auto *items = new QListWidget(wrap);
+		items->setDragDropMode(QAbstractItemView::InternalMove);
+		items->setDefaultDropAction(Qt::MoveAction);
+		items->setMinimumHeight(110);
+		items->setMaximumHeight(200);
+		items->setStyleSheet(QStringLiteral(
+			"QListWidget { background: #232323; color: #F2F2F2; border: 1px solid #3A3A3A; border-radius: 6px; }"
+			"QListWidget::item { padding: 4px 6px; }"
+			"QListWidget::item:selected { background: #3A3A3A; }"));
+		obs_data_array_t *array = obs_data_get_array(settings, name);
+		size_t count = array ? obs_data_array_count(array) : 0;
+		for (size_t i = 0; i < count; i++) {
+			obs_data_t *entry = obs_data_array_item(array, i);
+			auto *item = new QListWidgetItem(QString::fromUtf8(obs_data_get_string(entry, "value")));
+			item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable |
+				       Qt::ItemIsDragEnabled);
+			item->setCheckState(obs_data_get_bool(entry, "hidden") ? Qt::Unchecked : Qt::Checked);
+			item->setSelected(obs_data_get_bool(entry, "selected"));
+			items->addItem(item);
+			obs_data_release(entry);
+		}
+		obs_data_array_release(array);
+		v->addWidget(items);
+
+		auto save = [this, p, items]() {
+			obs_data_array_t *out = obs_data_array_create();
+			for (int i = 0; i < items->count(); i++) {
+				QListWidgetItem *item = items->item(i);
+				obs_data_t *entry = obs_data_create();
+				obs_data_set_string(entry, "value", item->text().toUtf8().constData());
+				obs_data_set_bool(entry, "selected", item->isSelected());
+				obs_data_set_bool(entry, "hidden", item->checkState() != Qt::Checked);
+				obs_data_array_push_back(out, entry);
+				obs_data_release(entry);
+			}
+			obs_data_t *s = obs_source_get_settings(source);
+			obs_data_set_array(s, obs_property_name(p), out);
+			obs_data_array_release(out);
+			changed(p, s);
+			obs_data_release(s);
+		};
+		auto addText = [items](const QString &text) {
+			auto *item = new QListWidgetItem(text);
+			item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable |
+				       Qt::ItemIsDragEnabled);
+			item->setCheckState(Qt::Checked);
+			items->addItem(item);
+		};
+		connect(items->model(), &QAbstractItemModel::rowsMoved, this, [save]() { save(); });
+		connect(items, &QListWidget::itemChanged, this, [save](QListWidgetItem *) { save(); });
+		connect(items, &QListWidget::itemDoubleClicked, this, [this, save](QListWidgetItem *item) {
+			bool ok = false;
+			QString text = QInputDialog::getText(this, msg("SourceWin.EditItem"), msg("SourceWin.Item"),
+							     QLineEdit::Normal, item->text(), &ok);
+			if (ok && !text.trimmed().isEmpty()) {
+				item->setText(text.trimmed());
+				save();
+			}
+		});
+
+		auto *buttons = new QHBoxLayout();
+		buttons->setContentsMargins(0, 0, 0, 0);
+		auto *add = new QPushButton(msg("SourceWin.AddItem"), wrap);
+		auto *remove = new QPushButton(msg("SourceWin.RemoveItem"), wrap);
+		buttons->addWidget(add);
+		buttons->addWidget(remove);
+		buttons->addStretch(1);
+		v->addLayout(buttons);
+
+		connect(remove, &QPushButton::clicked, this, [items, save]() {
+			qDeleteAll(items->selectedItems());
+			save();
+		});
+		connect(add, &QPushButton::clicked, this, [this, p, add, addText, save]() {
+			obs_editable_list_type type = obs_property_editable_list_type(p);
+			QString filter = QString::fromUtf8(obs_property_editable_list_filter(p));
+			QString start = QString::fromUtf8(obs_property_editable_list_default_path(p));
+			auto askText = [this, addText, save]() {
+				bool ok = false;
+				QString text = QInputDialog::getText(this, msg("SourceWin.AddItem"), msg("SourceWin.Item"),
+								     QLineEdit::Normal, QString(), &ok);
+				if (ok && !text.trimmed().isEmpty()) {
+					addText(text.trimmed());
+					save();
+				}
+			};
+			if (type == OBS_EDITABLE_LIST_TYPE_STRINGS) {
+				askText();
+				return;
+			}
+			QMenu menu(this);
+			menu.addAction(msg("SourceWin.AddFiles"), this, [this, filter, start, addText, save]() {
+				QStringList files = QFileDialog::getOpenFileNames(this, msg("SourceWin.AddFiles"), start, filter);
+				for (const QString &file : files) {
+					addText(file);
+				}
+				if (!files.isEmpty()) {
+					save();
+				}
+			});
+			menu.addAction(msg("SourceWin.AddFolder"), this, [this, start, addText, save]() {
+				QString dir = QFileDialog::getExistingDirectory(this, msg("SourceWin.AddFolder"), start);
+				if (!dir.isEmpty()) {
+					addText(dir);
+					save();
+				}
+			});
+			if (type == OBS_EDITABLE_LIST_TYPE_FILES_AND_URLS) {
+				menu.addAction(msg("SourceWin.AddUrl"), this, askText);
+			}
+			menu.exec(add->mapToGlobal(QPoint(0, add->height())));
+		});
+		addRow(p, column, wrap);
+	}
+
 	void addGroup(obs_property_t *p, QVBoxLayout *column, obs_data_t *settings)
 	{
 		obs_properties_t *content = obs_property_group_content(p);
@@ -759,7 +936,7 @@ private:
 			v->addWidget(title);
 		}
 		if (open && content) {
-			addAll(content, v, settings, false);
+			addAll(content, v, settings, SHOW_ALL);
 		}
 		box->setEnabled(obs_property_enabled(p));
 		column->addWidget(box);
@@ -795,9 +972,6 @@ QFrame *footLine(QWidget *parent)
 	return line;
 }
 
-/* A antiga abre uma vez quando a gente pede (Ajustes avançados), sem cair na nossa de novo. */
-obs_source_t *nativePropertiesOnce = nullptr;
-obs_source_t *nativeFiltersOnce = nullptr;
 
 /* ---------- Janela de Propriedades ---------- */
 
@@ -824,8 +998,6 @@ public:
 
 		auto *foot = new QHBoxLayout();
 		foot->setContentsMargins(16, 0, 16, 0);
-		auto *advanced = advancedLink(this);
-		foot->addWidget(advanced);
 		foot->addStretch(1);
 		auto *cancel = new QPushButton(msg("Settings.Cancel"), this);
 		cancel->setStyleSheet(formStyle());
@@ -836,15 +1008,6 @@ public:
 
 		connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
 		connect(save, &QPushButton::clicked, this, &QDialog::accept);
-		connect(advanced, &QPushButton::clicked, this, [this]() {
-			/* O que já mudou fica; a janela completa abre a partir daí. */
-			kept = true;
-			obs_source_t *keep = obs_source_get_ref(this->source);
-			close();
-			nativePropertiesOnce = keep; /* o proc apaga ao ver */
-			obs_frontend_open_source_properties(keep);
-			obs_source_release(keep);
-		});
 	}
 
 	~PropertiesWindow() override { obs_source_release(source); }
@@ -1156,8 +1319,6 @@ public:
 		outer->addSpacing(12);
 		auto *foot = new QHBoxLayout();
 		foot->setContentsMargins(16, 0, 16, 0);
-		auto *advanced = advancedLink(this);
-		foot->addWidget(advanced);
 		foot->addStretch(1);
 		auto *cancel = new QPushButton(msg("Settings.Cancel"), this);
 		cancel->setStyleSheet(formStyle());
@@ -1168,14 +1329,6 @@ public:
 
 		connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
 		connect(save, &QPushButton::clicked, this, &QDialog::accept);
-		connect(advanced, &QPushButton::clicked, this, [this]() {
-			kept = true;
-			obs_source_t *keep = obs_source_get_ref(this->source);
-			close();
-			nativeFiltersOnce = keep; /* o proc apaga ao ver */
-			obs_frontend_open_source_filters(keep);
-			obs_source_release(keep);
-		});
 		connect(add, &QPushButton::clicked, this, [this, add]() { showAddMenu(add); });
 		connect(list, &QListWidget::currentRowChanged, this, [this](int) { showSelected(); });
 		connect(list, &QListWidget::itemChanged, this, [this](QListWidgetItem *item) {
@@ -1194,10 +1347,19 @@ public:
 			[this](const QPoint &pos) { showItemMenu(pos); });
 
 		fillList(nullptr);
+
+		signal_handler_t *sh = obs_source_get_signal_handler(source);
+		signal_handler_connect(sh, "filter_add", sourceFiltersChanged, this);
+		signal_handler_connect(sh, "filter_remove", sourceFiltersChanged, this);
+		signal_handler_connect(sh, "reorder_filters", sourceFiltersChanged, this);
 	}
 
 	~FiltersWindow() override
 	{
+		signal_handler_t *sh = obs_source_get_signal_handler(source);
+		signal_handler_disconnect(sh, "filter_add", sourceFiltersChanged, this);
+		signal_handler_disconnect(sh, "filter_remove", sourceFiltersChanged, this);
+		signal_handler_disconnect(sh, "reorder_filters", sourceFiltersChanged, this);
 		if (hasVideo) {
 			obs_source_dec_showing(source);
 		}
@@ -1242,6 +1404,29 @@ private:
 	QWidget *holder = nullptr;
 	QVBoxLayout *holderLayout = nullptr;
 	QWidget *current = nullptr;
+	obs_source_t *shownFilter = nullptr; /* o filtro cujos ajustes estão na tela (só para comparar) */
+	bool refreshQueued = false;
+
+	/* A lista de filtros da entrada mudou (por aqui ou por outro lugar): redesenha a lista. */
+	static void sourceFiltersChanged(void *data, calldata_t *)
+	{
+		auto *self = static_cast<FiltersWindow *>(data);
+		QMetaObject::invokeMethod(
+			self,
+			[self]() {
+				if (self->refreshQueued) {
+					return;
+				}
+				self->refreshQueued = true;
+				QTimer::singleShot(0, self, [self]() {
+					self->refreshQueued = false;
+					if (!self->kept) {
+						self->fillList(self->filterOf(self->list->currentItem()));
+					}
+				});
+			},
+			Qt::QueuedConnection);
+	}
 
 	obs_source_t *filterOf(QListWidgetItem *item)
 	{
@@ -1251,6 +1436,7 @@ private:
 	void fillList(obs_source_t *select)
 	{
 		filling = true;
+		QSignalBlocker block(list);
 		for (obs_source_t *f : held) {
 			obs_source_release(f);
 		}
@@ -1272,20 +1458,27 @@ private:
 				selectRow = list->count() - 1;
 			}
 		}
-		filling = false;
 		if (list->count() > 0) {
 			list->setCurrentRow(selectRow >= 0 ? selectRow : 0);
 		}
+		filling = false;
+		block.unblock();
+		blog(LOG_INFO, "[projeto-live] janela de filtros de '%s': %d filtro(s) na lista",
+		     obs_source_get_name(source), list->count());
 		showSelected();
 	}
 
 	void showSelected()
 	{
+		obs_source_t *f = filterOf(list->currentItem());
+		if (current && f && f == shownFilter) {
+			return; /* o mesmo filtro: deixa os ajustes como estão */
+		}
 		if (current) {
 			current->deleteLater();
 			current = nullptr;
 		}
-		obs_source_t *f = filterOf(list->currentItem());
+		shownFilter = f;
 		if (!f) {
 			auto *empty = new QLabel(msg("SourceWin.NoFilters"), holder);
 			empty->setAlignment(Qt::AlignCenter);
@@ -1293,7 +1486,7 @@ private:
 			empty->setStyleSheet(QStringLiteral("color: #8C8C8C; padding: 20px;"));
 			current = empty;
 		} else {
-			current = new PropsView(holder, f, nullptr);
+			current = new PropsView(holder, f, keysFor(f));
 		}
 		holderLayout->addWidget(current);
 	}
@@ -1332,9 +1525,12 @@ private:
 		QString name = uniqueName(label);
 		obs_source_t *filter = obs_source_create(id, name.toUtf8().constData(), nullptr, nullptr);
 		if (!filter) {
+			blog(LOG_WARNING, "[projeto-live] não consegui criar o filtro '%s'", id);
 			return;
 		}
 		obs_source_filter_add(source, filter);
+		blog(LOG_INFO, "[projeto-live] filtro '%s' (%s) posto em '%s'", name.toUtf8().constData(), id,
+		     obs_source_get_name(source));
 		fillList(filter);
 		obs_source_release(filter);
 	}
@@ -1492,9 +1688,8 @@ void openProperties(void *, calldata_t *cd)
 {
 	obs_source_t *source = (obs_source_t *)calldata_ptr(cd, "source");
 	bool handled = false;
-	if (source && source == nativePropertiesOnce) {
-		nativePropertiesOnce = nullptr; /* desta vez abre a completa */
-	} else if (source && obs_source_get_type(source) == OBS_SOURCE_TYPE_INPUT && keysFor(source)) {
+	obs_source_type type = source ? obs_source_get_type(source) : OBS_SOURCE_TYPE_SCENE;
+	if (source && (type == OBS_SOURCE_TYPE_INPUT || type == OBS_SOURCE_TYPE_TRANSITION)) {
 		if (propertiesWindow) {
 			propertiesWindow->close();
 		}
@@ -1512,9 +1707,7 @@ void openFilters(void *, calldata_t *cd)
 	obs_source_t *source = (obs_source_t *)calldata_ptr(cd, "source");
 	bool handled = false;
 	obs_source_type type = source ? obs_source_get_type(source) : OBS_SOURCE_TYPE_FILTER;
-	if (source && source == nativeFiltersOnce) {
-		nativeFiltersOnce = nullptr; /* desta vez abre a completa */
-	} else if (source && (type == OBS_SOURCE_TYPE_INPUT || type == OBS_SOURCE_TYPE_SCENE)) {
+	if (source && (type == OBS_SOURCE_TYPE_INPUT || type == OBS_SOURCE_TYPE_SCENE)) {
 		if (filtersWindow) {
 			filtersWindow->close();
 		}
