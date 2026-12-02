@@ -5,7 +5,10 @@
  *  - entram só Imagem, Som do computador, Teclas de atalho e Geral (transmissão e gravação já moram
  *    em "Transmitir e gravar");
  *  - lista das partes à esquerda (como a janela antiga), uma parte por vez;
- *  - um link "Ajustes avançados" no pé abre a janela antiga (provisório, como o Layout clássico).
+ *  - um link "Ajustes avançados" no pé abria a janela antiga (provisório).
+ * 02/12 (direção nova dela): a nossa janela tem TODAS as funções da antiga, sem link para ela. Cada
+ * parte tem o principal em cima e "Mais opções" (fechado) com o resto. O que só servia no layout
+ * antigo (tema, multiview, bandeja, cores dos medidores) saiu, por decisão dela.
  *
  * Tudo grava nos mesmos lugares que a janela antiga usa (perfil, config do usuário, teclas), para as
  * duas continuarem combinando enquanto a antiga existir.
@@ -47,7 +50,11 @@
 #include <QPushButton>
 #include <QScrollArea>
 #include <QStackedWidget>
+#include <QDoubleSpinBox>
+#include <QLineEdit>
+#include <QSpinBox>
 #include <QStandardPaths>
+#include <QToolButton>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -55,6 +62,7 @@
 #include <cstring>
 #include <functional>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -323,8 +331,17 @@ struct KeyRow {
 	bool changed = false;
 };
 
-const char *const GROUP_KEYS[6] = {"Settings.KeysLive", "Settings.KeysScenes", "Settings.KeysArtes",
-				   "Settings.KeysVertical", "Settings.KeysIntercom", "Settings.KeysPhones"};
+const char *const GROUP_KEYS[7] = {"Settings.KeysLive",     "Settings.KeysScenes",   "Settings.KeysArtes",
+				   "Settings.KeysVertical", "Settings.KeysIntercom", "Settings.KeysPhones",
+				   "Settings.KeysOther"};
+const int OTHER_KEYS = 6; /* 02/12: todas as outras teclas do programa, em "Mais opções" */
+
+/* Teclas do programa que fariam o mesmo que as nossas por outro caminho (a transmissão antiga não é a
+ * nossa; gravar já tem a nossa tecla): não aparecem, para não confundir. */
+bool duplicateOfOurs(const std::string &name)
+{
+	return name.find("Streaming") != std::string::npos || name.find("Recording") != std::string::npos;
+}
 
 std::vector<KeyRow> collectKeys()
 {
@@ -377,6 +394,10 @@ std::vector<KeyRow> collectKeys()
 				} else if (starts("projeto_live.intercom.")) {
 					row.group = 4;
 					row.label = desc;
+				} else if (!duplicateOfOurs(name) && !desc.isEmpty()) {
+					row.group = OTHER_KEYS;
+					row.label = desc;
+					row.obsFrontend = !starts("somun.") && !starts("projeto_live.");
 				} else {
 					return true;
 				}
@@ -387,7 +408,11 @@ std::vector<KeyRow> collectKeys()
 					return true;
 				}
 				std::string sourceName = obs_source_get_name(source) ? obs_source_get_name(source) : "";
+				bool internal = obs_obj_is_private(source); /* nossas cenas internas (Artes, Cor) */
 				obs_source_release(source);
+				if (internal) {
+					return true;
+				}
 				if (name == "OBSBasic.SelectScene") {
 					auto it = std::find(ctx->scenes->begin(), ctx->scenes->end(), sourceName);
 					if (it == ctx->scenes->end()) {
@@ -398,6 +423,9 @@ std::vector<KeyRow> collectKeys()
 					row.label = QString::fromStdString(sourceName);
 				} else if (starts("projeto_live.")) {
 					row.group = 5;
+					row.label = QString::fromStdString(sourceName) + QStringLiteral(": ") + desc;
+				} else if (!desc.isEmpty()) {
+					row.group = OTHER_KEYS;
 					row.label = QString::fromStdString(sourceName) + QStringLiteral(": ") + desc;
 				} else {
 					return true;
@@ -568,7 +596,72 @@ bool setStartup(bool on)
 }
 #endif
 
+/* ---------- Prioridade do programa (Windows) ---------- */
+
+/* 02/12: "Prioridade do programa" das Configurações. A janela antiga só aplicava com algo no ar pelo
+ * caminho dela; a nossa transmissão é outra, então aplica logo (ao abrir e ao salvar). */
+void applyPriority()
+{
+#ifdef _WIN32
+	config_t *app = obs_frontend_get_app_config();
+	const char *priority = app ? config_get_string(app, "General", "ProcessPriority") : nullptr;
+	if (!priority || !*priority) {
+		return;
+	}
+	DWORD value = NORMAL_PRIORITY_CLASS;
+	if (strcmp(priority, "High") == 0) {
+		value = HIGH_PRIORITY_CLASS;
+	} else if (strcmp(priority, "AboveNormal") == 0) {
+		value = ABOVE_NORMAL_PRIORITY_CLASS;
+	} else if (strcmp(priority, "BelowNormal") == 0) {
+		value = BELOW_NORMAL_PRIORITY_CLASS;
+	} else if (strcmp(priority, "Idle") == 0) {
+		value = IDLE_PRIORITY_CLASS;
+	}
+	SetPriorityClass(GetCurrentProcess(), value);
+#endif
+}
+
+/* ---------- Tamanhos ("1920x1080") ---------- */
+
+bool parseSize(const QString &text, uint32_t &cx, uint32_t &cy)
+{
+	QStringList parts = text.trimmed().toLower().split(QLatin1Char('x'));
+	if (parts.size() != 2) {
+		return false;
+	}
+	bool okX = false, okY = false;
+	int x = parts[0].trimmed().toInt(&okX);
+	int y = parts[1].trimmed().toInt(&okY);
+	if (!okX || !okY || x < 32 || y < 32 || x > 16384 || y > 16384) {
+		return false;
+	}
+	cx = (uint32_t)x;
+	cy = (uint32_t)y;
+	return true;
+}
+
+QString sizeText(uint32_t cx, uint32_t cy)
+{
+	return QStringLiteral("%1x%2").arg(cx).arg(cy);
+}
+
 /* ---------- A janela ---------- */
+
+enum Where { USER, APP, PROFILE };
+enum Effect { FX_NONE = 0, FX_VIDEO = 1, FX_RESTART = 2, FX_UI = 4, FX_PRIORITY = 8 };
+
+config_t *configOf(Where where)
+{
+	switch (where) {
+	case USER:
+		return obs_frontend_get_user_config();
+	case APP:
+		return obs_frontend_get_app_config();
+	default:
+		return obs_frontend_get_profile_config();
+	}
+}
 
 class SettingsWindow : public QDialog {
 public:
@@ -577,7 +670,7 @@ public:
 		setWindowTitle(msg("Settings.Title"));
 		setAttribute(Qt::WA_DeleteOnClose);
 		setMinimumSize(640, 480);
-		resize(720, 560);
+		resize(760, 600);
 
 		auto *outer = new QVBoxLayout(this);
 		outer->setContentsMargins(0, 0, 0, 14);
@@ -609,7 +702,7 @@ public:
 		connect(parts, &QListWidget::currentRowChanged, pages, &QStackedWidget::setCurrentIndex);
 		parts->setCurrentRow(0);
 
-		/* Pé: o link provisório para a janela antiga, Cancelar e Salvar. */
+		/* Pé: Cancelar e Salvar (02/12: sem o link para a janela antiga). */
 		auto *line = new QFrame(this);
 		line->setFixedHeight(1);
 		line->setStyleSheet(QStringLiteral("background: #2A2A2A;"));
@@ -617,14 +710,6 @@ public:
 		outer->addSpacing(12);
 		auto *foot = new QHBoxLayout();
 		foot->setContentsMargins(16, 0, 16, 0);
-		auto *advanced = new QPushButton(msg("Settings.Advanced"), this);
-		advanced->setFlat(true);
-		advanced->setCursor(Qt::PointingHandCursor);
-		advanced->setToolTip(msg("Settings.AdvancedHint"));
-		advanced->setStyleSheet(QStringLiteral(
-			"QPushButton { border: none; background: transparent; color: #8C8C8C; text-decoration: underline; padding: 0; }"
-			"QPushButton:hover { color: #F2F2F2; }"));
-		foot->addWidget(advanced);
 		foot->addStretch(1);
 		auto *cancel = new QPushButton(msg("Settings.Cancel"), this);
 		auto *save = new QPushButton(msg("Settings.Save"), this);
@@ -642,25 +727,29 @@ public:
 				accept();
 			}
 		});
-		connect(advanced, &QPushButton::clicked, this, [this]() {
-			close();
-			QWidget *main = obsWindow();
-			QAction *action = main ? main->findChild<QAction *>("action_Settings") : nullptr;
-			if (action) {
-				action->trigger();
-			}
-		});
 	}
 
 private:
+	/* Uma opção ligada a um lugar das configurações: sabe se mudou e como gravar. */
+	struct Option {
+		std::function<bool()> changed;
+		std::function<void()> save;
+		int effect = FX_NONE;
+		int page = 0;
+	};
+	std::vector<Option> options;
+	int buildingPage = 0;
+
 	QListWidget *parts = nullptr;
 	QStackedWidget *pages = nullptr;
 
 	/* Imagem */
 	QButtonGroup *sizeGroup = nullptr;
 	QButtonGroup *fpsGroup = nullptr;
-	int startSize = -1;
-	int startFps = -1;
+	QComboBox *outSize = nullptr;
+	QComboBox *fpsCommon = nullptr;
+	QString startOutSize;
+	QString startFps; /* vazio = o perfil usa outro jeito de quadros (inteiro ou fração) */
 
 	/* Som */
 	QComboBox *desktop = nullptr;
@@ -689,12 +778,147 @@ private:
 
 	QWidget *newPage(QVBoxLayout *&layout)
 	{
+		buildingPage = pages->count();
 		auto *page = new QWidget();
 		layout = new QVBoxLayout(page);
 		layout->setContentsMargins(20, 18, 20, 12);
 		layout->setSpacing(10);
 		return page;
 	}
+
+	/* "Mais opções ▸": fechado; um clique abre o resto (decisão dela de 02/12). */
+	QVBoxLayout *addMore(QVBoxLayout *layout, QWidget *page)
+	{
+		layout->addSpacing(10);
+		auto *line = new QFrame(page);
+		line->setFixedHeight(1);
+		line->setStyleSheet(QStringLiteral("background: #2A2A2A;"));
+		layout->addWidget(line);
+		auto *toggle = new QToolButton(page);
+		toggle->setText(msg("Settings.MoreOptions"));
+		toggle->setCheckable(true);
+		toggle->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+		toggle->setArrowType(Qt::RightArrow);
+		toggle->setCursor(Qt::PointingHandCursor);
+		toggle->setStyleSheet(QStringLiteral("QToolButton { border: none; color: #A8A8A8; font-weight: 600; padding: 4px 0; }"
+						     "QToolButton:hover { color: #FFFFFF; }"));
+		layout->addWidget(toggle);
+		auto *box = new QWidget(page);
+		auto *inner = new QVBoxLayout(box);
+		inner->setContentsMargins(0, 4, 0, 0);
+		inner->setSpacing(10);
+		box->setVisible(false);
+		layout->addWidget(box);
+		connect(toggle, &QToolButton::toggled, box, [toggle, box](bool open) {
+			toggle->setArrowType(open ? Qt::DownArrow : Qt::RightArrow);
+			box->setVisible(open);
+		});
+		return inner;
+	}
+
+	QLabel *fieldLabel(const QString &text, QWidget *parent)
+	{
+		auto *label = new QLabel(text, parent);
+		label->setStyleSheet(QStringLiteral("color: #A8A8A8;"));
+		return label;
+	}
+
+	void addOption(std::function<bool()> changed, std::function<void()> save, int effect)
+	{
+		options.push_back({std::move(changed), std::move(save), effect, buildingPage});
+	}
+
+	QCheckBox *addBool(QVBoxLayout *layout, QWidget *parent, Where where, const char *section, const char *key,
+			   const char *text, int effect, const char *hint = nullptr)
+	{
+		config_t *config = configOf(where);
+		bool start = config && config_get_bool(config, section, key);
+		auto *box = new QCheckBox(msg(text), parent);
+		box->setChecked(start);
+		layout->addWidget(box);
+		if (hint) {
+			layout->addWidget(hintLabel(msg(hint), parent));
+		}
+		addOption([box, start]() { return box->isChecked() != start; },
+			  [box, where, section, key]() {
+				  if (config_t *c = configOf(where)) {
+					  config_set_bool(c, section, key, box->isChecked());
+				  }
+			  },
+			  effect);
+		return box;
+	}
+
+	/* Uma lista de escolhas gravada como texto (o .ini guarda tudo como texto, números também). */
+	QComboBox *addChoice(QVBoxLayout *layout, QWidget *parent, Where where, const char *section, const char *key,
+			     const char *title, const std::vector<std::pair<QString, QString>> &items, int effect,
+			     const char *hint = nullptr)
+	{
+		config_t *config = configOf(where);
+		const char *raw = config ? config_get_string(config, section, key) : nullptr;
+		QString start = QString::fromUtf8(raw ? raw : "");
+		layout->addWidget(fieldLabel(msg(title), parent));
+		auto *combo = new QComboBox(parent);
+		for (const auto &item : items) {
+			combo->addItem(item.first, item.second);
+		}
+		int at = combo->findData(start);
+		if (at < 0 && !start.isEmpty()) {
+			combo->addItem(start, start);
+			at = combo->count() - 1;
+		}
+		combo->setCurrentIndex(std::max(at, 0));
+		QString shown = combo->currentData().toString();
+		layout->addWidget(combo);
+		if (hint) {
+			layout->addWidget(hintLabel(msg(hint), parent));
+		}
+		addOption([combo, shown]() { return combo->currentData().toString() != shown; },
+			  [combo, where, section, key]() {
+				  if (config_t *c = configOf(where)) {
+					  config_set_string(c, section, key, combo->currentData().toString().toUtf8().constData());
+				  }
+			  },
+			  effect);
+		return combo;
+	}
+
+	QSpinBox *addNumber(QVBoxLayout *layout, QWidget *parent, Where where, const char *section, const char *key,
+			    const char *title, int minimum, int maximum, const QString &suffix, int effect,
+			    bool asDouble = false, const char *hint = nullptr)
+	{
+		config_t *config = configOf(where);
+		int start = 0;
+		if (config) {
+			start = asDouble ? (int)std::lround(config_get_double(config, section, key))
+					 : (int)config_get_int(config, section, key);
+		}
+		layout->addWidget(fieldLabel(msg(title), parent));
+		auto *spin = new QSpinBox(parent);
+		spin->setRange(minimum, maximum);
+		spin->setSuffix(suffix);
+		spin->setValue(start);
+		spin->setMaximumWidth(180);
+		int shown = spin->value();
+		layout->addWidget(spin);
+		if (hint) {
+			layout->addWidget(hintLabel(msg(hint), parent));
+		}
+		addOption([spin, shown]() { return spin->value() != shown; },
+			  [spin, where, section, key, asDouble]() {
+				  if (config_t *c = configOf(where)) {
+					  if (asDouble) {
+						  config_set_double(c, section, key, (double)spin->value());
+					  } else {
+						  config_set_int(c, section, key, spin->value());
+					  }
+				  }
+			  },
+			  effect);
+		return spin;
+	}
+
+	/* ---------- Imagem ---------- */
 
 	QWidget *buildImage()
 	{
@@ -703,6 +927,7 @@ private:
 
 		struct obs_video_info ovi = {};
 		obs_get_video_info(&ovi);
+		config_t *profile = obs_frontend_get_profile_config();
 
 		layout->addWidget(sectionTitle(msg("Settings.ImageSize"), page));
 		auto *sizeRow = new QHBoxLayout();
@@ -715,16 +940,6 @@ private:
 			sizeRow->addWidget(b, 1);
 		}
 		layout->addLayout(sizeRow);
-		if (ovi.output_width == 1920 && ovi.output_height == 1080) {
-			startSize = 0;
-		} else if (ovi.output_width == 1280 && ovi.output_height == 720) {
-			startSize = 1;
-		}
-		if (startSize >= 0) {
-			sizeGroup->button(startSize)->setChecked(true);
-		} else {
-			layout->addWidget(hintLabel(msg("Settings.SizeOther").arg(ovi.output_width).arg(ovi.output_height), page));
-		}
 		layout->addWidget(hintLabel(msg("Settings.SizeHint"), page));
 
 		layout->addSpacing(8);
@@ -739,34 +954,141 @@ private:
 			fpsRow->addWidget(b, 1);
 		}
 		layout->addLayout(fpsRow);
-		double fps = ovi.fps_den ? (double)ovi.fps_num / (double)ovi.fps_den : 0.0;
-		if (std::fabs(fps - 30.0) < 0.5) {
-			startFps = 0;
-		} else if (std::fabs(fps - 60.0) < 0.5) {
-			startFps = 1;
-		}
-		if (startFps >= 0) {
-			fpsGroup->button(startFps)->setChecked(true);
-		} else {
-			layout->addWidget(hintLabel(msg("Settings.FpsOther").arg(QString::number(fps, 'f', 2)), page));
-		}
 		layout->addWidget(hintLabel(msg("Settings.FpsHint"), page));
 
+		QVBoxLayout *more = addMore(layout, page);
+
+		/* Tamanho da imagem (outros tamanhos): os dois botões de cima escrevem aqui. */
+		more->addWidget(fieldLabel(msg("Settings.OutputSize"), page));
+		outSize = new QComboBox(page);
+		outSize->setEditable(true);
+		for (const char *s : {"1920x1080", "1600x900", "1280x720", "1152x648", "1024x576", "854x480", "640x360"}) {
+			outSize->addItem(QString::fromUtf8(s));
+		}
+		startOutSize = sizeText(ovi.output_width, ovi.output_height);
+		outSize->setCurrentText(startOutSize);
+		outSize->setMaximumWidth(220);
+		more->addWidget(outSize);
+		more->addWidget(hintLabel(msg("Settings.OutputSizeHint"), page));
+
+		/* Tamanho da tela de trabalho (base). */
+		more->addWidget(fieldLabel(msg("Settings.BaseSize"), page));
+		auto *baseSize = new QComboBox(page);
+		baseSize->setEditable(true);
+		for (const char *s : {"1920x1080", "2560x1440", "3840x2160", "1280x720"}) {
+			baseSize->addItem(QString::fromUtf8(s));
+		}
+		QString startBase = sizeText(ovi.base_width, ovi.base_height);
+		baseSize->setCurrentText(startBase);
+		baseSize->setMaximumWidth(220);
+		more->addWidget(baseSize);
+		more->addWidget(hintLabel(msg("Settings.BaseSizeHint"), page));
+		addOption([baseSize, startBase]() { return baseSize->currentText().trimmed() != startBase; },
+			  [baseSize]() {
+				  uint32_t cx, cy;
+				  config_t *p = obs_frontend_get_profile_config();
+				  if (p && parseSize(baseSize->currentText(), cx, cy)) {
+					  config_set_uint(p, "Video", "BaseCX", cx);
+					  config_set_uint(p, "Video", "BaseCY", cy);
+				  }
+			  },
+			  FX_VIDEO);
+
+		/* Quadros por segundo (outros valores). */
+		more->addWidget(fieldLabel(msg("Settings.FpsOtherTitle"), page));
+		fpsCommon = new QComboBox(page);
+		for (const char *f : {"10", "20", "24 NTSC", "25 PAL", "29.97", "30", "48", "50 PAL", "59.94", "60"}) {
+			QString name = QString::fromUtf8(f);
+			fpsCommon->addItem(QString(name).replace(QStringLiteral(" NTSC"), QString()).replace(QStringLiteral(" PAL"), QString()),
+					   name);
+		}
+		bool commonType = profile && config_get_uint(profile, "Video", "FPSType") == 0;
+		startFps = commonType ? QString::fromUtf8(config_get_string(profile, "Video", "FPSCommon")) : QString();
+		if (startFps.isEmpty() || fpsCommon->findData(startFps) < 0) {
+			double fps = ovi.fps_den ? (double)ovi.fps_num / (double)ovi.fps_den : 0.0;
+			fpsCommon->addItem(msg("Settings.FpsNow").arg(QString::number(fps, 'f', 2)), QString());
+			startFps = QString();
+		}
+		fpsCommon->setCurrentIndex(std::max(0, fpsCommon->findData(startFps)));
+		fpsCommon->setMaximumWidth(220);
+		more->addWidget(fpsCommon);
+
+		/* Os botões de cima e as listas de "Mais opções" andam juntos. */
+		auto syncTop = [this]() {
+			QString size = outSize->currentText().trimmed();
+			sizeGroup->setExclusive(false);
+			sizeGroup->button(0)->setChecked(size == QStringLiteral("1920x1080"));
+			sizeGroup->button(1)->setChecked(size == QStringLiteral("1280x720"));
+			sizeGroup->setExclusive(true);
+			QString fps = fpsCommon->currentData().toString();
+			fpsGroup->setExclusive(false);
+			fpsGroup->button(0)->setChecked(fps == QStringLiteral("30"));
+			fpsGroup->button(1)->setChecked(fps == QStringLiteral("60"));
+			fpsGroup->setExclusive(true);
+		};
+		connect(sizeGroup, &QButtonGroup::idClicked, this, [this](int id) {
+			outSize->setCurrentText(id == 0 ? QStringLiteral("1920x1080") : QStringLiteral("1280x720"));
+		});
+		connect(fpsGroup, &QButtonGroup::idClicked, this, [this](int id) {
+			fpsCommon->setCurrentIndex(fpsCommon->findData(id == 0 ? QStringLiteral("30") : QStringLiteral("60")));
+		});
+		connect(outSize, &QComboBox::currentTextChanged, this, [syncTop](const QString &) { syncTop(); });
+		connect(fpsCommon, &QComboBox::currentIndexChanged, this, [syncTop](int) { syncTop(); });
+		syncTop();
+
+		addChoice(more, page, PROFILE, "Video", "ScaleType", "Settings.ScaleType",
+			  {{msg("Settings.ScaleBilinear"), QStringLiteral("bilinear")},
+			   {msg("Settings.ScaleArea"), QStringLiteral("area")},
+			   {msg("Settings.ScaleBicubic"), QStringLiteral("bicubic")},
+			   {msg("Settings.ScaleLanczos"), QStringLiteral("lanczos")}},
+			  FX_VIDEO, "Settings.ScaleTypeHint");
+
+		more->addSpacing(6);
+		more->addWidget(sectionTitle(msg("Settings.ColorTitle"), page));
+		addChoice(more, page, PROFILE, "Video", "ColorFormat", "Settings.ColorFormat",
+			  {{QStringLiteral("NV12 (8 bits) — ") + msg("Settings.Usual"), QStringLiteral("NV12")},
+			   {QStringLiteral("I420 (8 bits)"), QStringLiteral("I420")},
+			   {QStringLiteral("I444 (8 bits)"), QStringLiteral("I444")},
+			   {QStringLiteral("P010 (10 bits)"), QStringLiteral("P010")},
+			   {QStringLiteral("I010 (10 bits)"), QStringLiteral("I010")},
+			   {QStringLiteral("P216 (16 bits)"), QStringLiteral("P216")},
+			   {QStringLiteral("P416 (16 bits)"), QStringLiteral("P416")},
+			   {QStringLiteral("BGRA (8 bits)"), QStringLiteral("RGB")}},
+			  FX_VIDEO);
+		addChoice(more, page, PROFILE, "Video", "ColorSpace", "Settings.ColorSpace",
+			  {{QStringLiteral("Rec. 709 — ") + msg("Settings.Usual"), QStringLiteral("709")},
+			   {QStringLiteral("Rec. 601"), QStringLiteral("601")},
+			   {QStringLiteral("sRGB"), QStringLiteral("sRGB")},
+			   {QStringLiteral("Rec. 2100 (PQ)"), QStringLiteral("2100PQ")},
+			   {QStringLiteral("Rec. 2100 (HLG)"), QStringLiteral("2100HLG")}},
+			  FX_VIDEO);
+		addChoice(more, page, PROFILE, "Video", "ColorRange", "Settings.ColorRange",
+			  {{msg("Settings.RangePartial"), QStringLiteral("Partial")},
+			   {msg("Settings.RangeFull"), QStringLiteral("Full")}},
+			  FX_VIDEO);
+		addNumber(more, page, PROFILE, "Video", "SdrWhiteLevel", "Settings.SdrWhite", 80, 480, QStringLiteral(" nits"),
+			  FX_VIDEO);
+		addNumber(more, page, PROFILE, "Video", "HdrNominalPeakLevel", "Settings.HdrPeak", 400, 10000,
+			  QStringLiteral(" nits"), FX_VIDEO, false, "Settings.HdrHint");
+#ifdef _WIN32
+		more->addSpacing(6);
+		addChoice(more, page, APP, "Video", "Renderer", "Settings.Renderer",
+			  {{QStringLiteral("Direct3D 11 — ") + msg("Settings.Usual"), QStringLiteral("Direct3D 11")},
+			   {QStringLiteral("OpenGL"), QStringLiteral("OpenGL")}},
+			  FX_RESTART, "Settings.RestartHint");
+#endif
+
 		if (somethingOnAir()) {
-			for (QAbstractButton *b : sizeGroup->buttons()) {
-				b->setEnabled(false);
-			}
-			for (QAbstractButton *b : fpsGroup->buttons()) {
-				b->setEnabled(false);
-			}
 			auto *busy = new QLabel(msg("Settings.ImageBusy"), page);
 			busy->setWordWrap(true);
 			busy->setStyleSheet(QStringLiteral("color: #F2F2F2;"));
-			layout->addWidget(busy);
+			layout->insertWidget(0, busy);
 		}
 		layout->addStretch(1);
 		return page;
 	}
+
+	/* ---------- Som ---------- */
 
 	QWidget *buildSound()
 	{
@@ -799,9 +1121,186 @@ private:
 			pl_audio_wizard_open();
 		});
 
+		QVBoxLayout *more = addMore(layout, page);
+
+		/* Os outros aparelhos: o 2º som do computador (canal 2) e mais 3 microfones (os canais
+		 * de microfone que não são o principal). */
+		more->addWidget(sectionTitle(msg("Settings.MoreDevices"), page));
+		addDevice(more, page, 2, DESKTOP_ID, msg("Settings.SoundDesktop2"));
+		int primary = micChannel > 0 ? micChannel : FIRST_MIC_CHANNEL;
+		int number = 2;
+		for (int channel = FIRST_MIC_CHANNEL; channel <= LAST_MIC_CHANNEL; channel++) {
+			if (channel != primary) {
+				addDevice(more, page, channel, MIC_ID, msg("Settings.SoundMicN").arg(number++));
+			}
+		}
+
+		/* Ouvir pelo (fone do operador). */
+		if (obs_audio_monitoring_available()) {
+			more->addSpacing(6);
+			more->addWidget(sectionTitle(msg("Settings.Monitoring"), page));
+			auto *monitor = new QComboBox(page);
+			monitor->addItem(msg("Settings.MonitoringDefault"), QStringLiteral("default"));
+			obs_enum_audio_monitoring_devices(
+				[](void *data, const char *name, const char *id) {
+					static_cast<QComboBox *>(data)->addItem(QString::fromUtf8(name), QString::fromUtf8(id));
+					return true;
+				},
+				monitor);
+			config_t *profile = obs_frontend_get_profile_config();
+			const char *id = profile ? config_get_string(profile, "Audio", "MonitoringDeviceId") : nullptr;
+			int at = monitor->findData(QString::fromUtf8(id && *id ? id : "default"));
+			monitor->setCurrentIndex(std::max(at, 0));
+			QString start = monitor->currentData().toString();
+			more->addWidget(monitor);
+			more->addWidget(hintLabel(msg("Settings.MonitoringHint"), page));
+			addOption([monitor, start]() { return monitor->currentData().toString() != start; },
+				  [monitor]() {
+					  QByteArray name = monitor->currentText().toUtf8();
+					  QByteArray devId = monitor->currentData().toString().toUtf8();
+					  if (config_t *p = obs_frontend_get_profile_config()) {
+						  config_set_string(p, "Audio", "MonitoringDeviceName", name.constData());
+						  config_set_string(p, "Audio", "MonitoringDeviceId", devId.constData());
+					  }
+					  obs_set_audio_monitoring_device(name.constData(), devId.constData());
+				  },
+				  FX_NONE);
+		}
+
+		more->addSpacing(6);
+		more->addWidget(sectionTitle(msg("Settings.SoundQuality"), page));
+		addChoice(more, page, PROFILE, "Audio", "SampleRate", "Settings.SampleRate",
+			  {{QStringLiteral("48 kHz — ") + msg("Settings.Usual"), QStringLiteral("48000")},
+			   {QStringLiteral("44,1 kHz"), QStringLiteral("44100")}},
+			  FX_RESTART);
+		addChoice(more, page, PROFILE, "Audio", "ChannelSetup", "Settings.Channels",
+			  {{msg("Settings.Stereo"), QStringLiteral("Stereo")},
+			   {msg("Settings.Mono"), QStringLiteral("Mono")},
+			   {QStringLiteral("2.1"), QStringLiteral("2.1")},
+			   {QStringLiteral("4.0"), QStringLiteral("4.0")},
+			   {QStringLiteral("4.1"), QStringLiteral("4.1")},
+			   {QStringLiteral("5.1"), QStringLiteral("5.1")},
+			   {QStringLiteral("7.1"), QStringLiteral("7.1")}},
+			  FX_RESTART);
+		addBool(more, page, USER, "Audio", "LowLatencyAudioBuffering", "Settings.LowLatencyAudio", FX_RESTART,
+			"Settings.LowLatencyAudioHint");
+#ifdef _WIN32
+		addBool(more, page, APP, "Audio", "DisableAudioDucking", "Settings.NoDucking", FX_RESTART,
+			"Settings.NoDuckingHint");
+#endif
+		more->addWidget(hintLabel(msg("Settings.RestartHint"), page));
+
+		/* Apertar para falar / para calar, por entrada de som. */
+		more->addSpacing(6);
+		more->addWidget(sectionTitle(msg("Settings.PushTitle"), page));
+		more->addWidget(hintLabel(msg("Settings.PushHint"), page));
+		std::vector<std::string> names;
+		obs_enum_sources(
+			[](void *data, obs_source_t *source) {
+				if ((obs_source_get_output_flags(source) & OBS_SOURCE_AUDIO) && !obs_obj_is_private(source)) {
+					static_cast<std::vector<std::string> *>(data)->emplace_back(obs_source_get_name(source));
+				}
+				return true;
+			},
+			&names);
+		for (int channel = 1; channel <= 6; channel++) {
+			obs_source_t *source = obs_get_output_source(channel);
+			if (source) {
+				std::string name = obs_source_get_name(source);
+				if (std::find(names.begin(), names.end(), name) == names.end()) {
+					names.push_back(name);
+				}
+				obs_source_release(source);
+			}
+		}
+		std::sort(names.begin(), names.end());
+		for (const std::string &name : names) {
+			addPush(more, page, name);
+		}
+
 		layout->addStretch(1);
 		return page;
 	}
+
+	void addDevice(QVBoxLayout *layout, QWidget *page, int channel, const char *sourceId, const QString &title)
+	{
+		layout->addWidget(fieldLabel(title, page));
+		auto *combo = new QComboBox(page);
+		QString start = deviceOf(channel);
+		fillDevices(combo, sourceId, start);
+		layout->addWidget(combo);
+		QString shown = combo->currentData().toString();
+		addOption([combo, shown]() { return combo->currentData().toString() != shown; },
+			  [combo, channel, sourceId, title]() {
+				  setDevice(channel, sourceId, combo->currentData().toString(), title);
+			  },
+			  FX_NONE);
+	}
+
+	void addPush(QVBoxLayout *layout, QWidget *page, const std::string &name)
+	{
+		obs_source_t *source = obs_get_source_by_name(name.c_str());
+		if (!source) {
+			for (int channel = 1; channel <= 6 && !source; channel++) {
+				obs_source_t *global = obs_get_output_source(channel);
+				if (global && name == obs_source_get_name(global)) {
+					source = global;
+				} else {
+					obs_source_release(global);
+				}
+			}
+		}
+		if (!source) {
+			return;
+		}
+		bool talkOn = obs_source_push_to_talk_enabled(source);
+		bool muteOn = obs_source_push_to_mute_enabled(source);
+		int talkDelay = (int)obs_source_get_push_to_talk_delay(source);
+		int muteDelay = (int)obs_source_get_push_to_mute_delay(source);
+		obs_weak_source_t *weak = obs_source_get_weak_source(source);
+		obs_source_release(source);
+
+		layout->addWidget(fieldLabel(QString::fromStdString(name), page));
+		auto makeRow = [&](const char *text, bool on, int delay, QCheckBox *&box, QSpinBox *&spin) {
+			auto *row = new QHBoxLayout();
+			box = new QCheckBox(msg(text), page);
+			box->setChecked(on);
+			spin = new QSpinBox(page);
+			spin->setRange(0, 10000);
+			spin->setSingleStep(100);
+			spin->setSuffix(QStringLiteral(" ms"));
+			spin->setPrefix(msg("Settings.PushDelay") + QStringLiteral(" "));
+			spin->setValue(delay);
+			row->addWidget(box);
+			row->addWidget(spin);
+			row->addStretch(1);
+			layout->addLayout(row);
+		};
+		QCheckBox *talk, *mute;
+		QSpinBox *talkSpin, *muteSpin;
+		makeRow("Settings.PushTalk", talkOn, talkDelay, talk, talkSpin);
+		makeRow("Settings.PushMute", muteOn, muteDelay, mute, muteSpin);
+		auto ref = std::shared_ptr<obs_weak_source_t>(weak, [](obs_weak_source_t *w) { obs_weak_source_release(w); });
+		addOption(
+			[=]() {
+				return talk->isChecked() != talkOn || mute->isChecked() != muteOn || talkSpin->value() != talkDelay ||
+				       muteSpin->value() != muteDelay;
+			},
+			[=]() {
+				obs_source_t *s = obs_weak_source_get_source(ref.get());
+				if (!s) {
+					return;
+				}
+				obs_source_enable_push_to_talk(s, talk->isChecked());
+				obs_source_set_push_to_talk_delay(s, (uint64_t)talkSpin->value());
+				obs_source_enable_push_to_mute(s, mute->isChecked());
+				obs_source_set_push_to_mute_delay(s, (uint64_t)muteSpin->value());
+				obs_source_release(s);
+			},
+			FX_NONE);
+	}
+
+	/* ---------- Teclas ---------- */
 
 	QWidget *buildKeys()
 	{
@@ -810,13 +1309,26 @@ private:
 		layout->addWidget(hintLabel(msg("Settings.KeysHint"), page));
 
 		keys = collectKeys();
+		QVBoxLayout *more = nullptr;
 		int lastGroup = -1;
 		for (size_t i = 0; i < keys.size(); i++) {
 			KeyRow &row = keys[i];
+			QVBoxLayout *target = layout;
+			if (row.group == OTHER_KEYS) {
+				if (!more) {
+					more = addMore(layout, page);
+					addChoice(more, page, USER, "General", "HotkeyFocusType", "Settings.KeysFocus",
+						  {{msg("Settings.KeysFocusAlways"), QStringLiteral("NeverDisableHotkeys")},
+						   {msg("Settings.KeysFocusOutside"), QStringLiteral("DisableHotkeysInFocus")},
+						   {msg("Settings.KeysFocusInside"), QStringLiteral("DisableHotkeysOutOfFocus")}},
+						  FX_UI);
+				}
+				target = more;
+			}
 			if (row.group != lastGroup) {
 				lastGroup = row.group;
-				layout->addSpacing(8);
-				layout->addWidget(sectionTitle(msg(GROUP_KEYS[row.group]), page));
+				target->addSpacing(8);
+				target->addWidget(sectionTitle(msg(GROUP_KEYS[row.group]), page));
 			}
 			auto *line = new QHBoxLayout();
 			auto *label = new QLabel(row.label, page);
@@ -828,14 +1340,22 @@ private:
 			button->onSet = [this, i](const obs_key_combination_t &c) { setKey(i, c); };
 			keyButtons.push_back(button);
 			line->addWidget(button);
-			layout->addLayout(line);
+			target->addLayout(line);
 		}
 		if (keys.empty()) {
 			layout->addWidget(hintLabel(msg("Settings.KeysNone"), page));
 		}
+		if (!more) {
+			more = addMore(layout, page);
+			addChoice(more, page, USER, "General", "HotkeyFocusType", "Settings.KeysFocus",
+				  {{msg("Settings.KeysFocusAlways"), QStringLiteral("NeverDisableHotkeys")},
+				   {msg("Settings.KeysFocusOutside"), QStringLiteral("DisableHotkeysInFocus")},
+				   {msg("Settings.KeysFocusInside"), QStringLiteral("DisableHotkeysOutOfFocus")}},
+				  FX_UI);
+		}
 		keyNote = hintLabel(QString(), page);
 		keyNote->setVisible(false);
-		layout->addWidget(keyNote);
+		layout->insertWidget(1, keyNote);
 		layout->addStretch(1);
 		return page;
 	}
@@ -863,6 +1383,8 @@ private:
 		}
 	}
 
+	/* ---------- Geral ---------- */
+
 	QWidget *buildGeneral()
 	{
 		QVBoxLayout *layout;
@@ -881,36 +1403,104 @@ private:
 		layout->addWidget(startup);
 		layout->addWidget(hintLabel(msg("Settings.StartupHint"), page));
 #endif
+
+		QVBoxLayout *more = addMore(layout, page);
+
+		more->addWidget(sectionTitle(msg("Settings.LiveTitle"), page));
+		addBool(more, page, USER, "BasicWindow", "WarnBeforeStartingStream", "Settings.WarnStart", FX_NONE);
+		addBool(more, page, USER, "BasicWindow", "WarnBeforeStoppingRecord", "Settings.WarnStopRecord", FX_NONE);
+		addBool(more, page, USER, "BasicWindow", "RecordWhenStreaming", "Settings.RecordWithStream", FX_NONE);
+		addBool(more, page, USER, "BasicWindow", "KeepRecordingWhenStreamStops", "Settings.KeepRecording", FX_NONE);
+
+		more->addSpacing(6);
+		more->addWidget(sectionTitle(msg("Settings.PreviewTitle"), page));
+		addBool(more, page, USER, "BasicWindow", "SnappingEnabled", "Settings.Snap", FX_UI, "Settings.SnapHint");
+		addBool(more, page, USER, "BasicWindow", "ScreenSnapping", "Settings.SnapScreen", FX_UI);
+		addBool(more, page, USER, "BasicWindow", "SourceSnapping", "Settings.SnapSources", FX_UI);
+		addBool(more, page, USER, "BasicWindow", "CenterSnapping", "Settings.SnapCenter", FX_UI);
+		addNumber(more, page, USER, "BasicWindow", "SnapDistance", "Settings.SnapDistance", 0, 100,
+			  QStringLiteral(" px"), FX_UI, true);
+		addBool(more, page, USER, "BasicWindow", "ShowSafeAreas", "Settings.SafeAreas", FX_UI, "Settings.SafeAreasHint");
+		addBool(more, page, USER, "BasicWindow", "SpacingHelpersEnabled", "Settings.SpacingHelpers", FX_UI,
+			"Settings.SpacingHelpersHint");
+		addBool(more, page, USER, "BasicWindow", "OverflowHidden", "Settings.OverflowHidden", FX_UI);
+		addBool(more, page, USER, "BasicWindow", "OverflowAlwaysVisible", "Settings.OverflowAlways", FX_UI);
+		addBool(more, page, USER, "BasicWindow", "OverflowSelectionHidden", "Settings.OverflowSelection", FX_UI);
+
+		more->addSpacing(6);
+		more->addWidget(sectionTitle(msg("Settings.ProjectorsTitle"), page));
+		more->addWidget(hintLabel(msg("Settings.ProjectorsHint"), page));
+		addBool(more, page, USER, "BasicWindow", "HideProjectorCursor", "Settings.ProjectorCursor", FX_UI);
+		addBool(more, page, USER, "BasicWindow", "ProjectorAlwaysOnTop", "Settings.ProjectorTop", FX_UI);
+		addBool(more, page, USER, "BasicWindow", "SaveProjectors", "Settings.ProjectorSave", FX_UI);
+		addBool(more, page, USER, "BasicWindow", "CloseExistingProjectors", "Settings.ProjectorOne", FX_UI);
+
+		more->addSpacing(6);
+		more->addWidget(sectionTitle(msg("Settings.ProgramTitle"), page));
+		addChoice(more, page, USER, "General", "Language", "Settings.Language",
+			  {{QStringLiteral("Português (Brasil)"), QStringLiteral("pt-BR")},
+			   {QStringLiteral("English"), QStringLiteral("en-US")}},
+			  FX_RESTART);
+#ifdef _WIN32
+		addBool(more, page, USER, "BasicWindow", "HideOBSWindowsFromCapture", "Settings.HideFromCapture", FX_UI,
+			"Settings.HideFromCaptureHint");
+		addChoice(more, page, APP, "General", "ProcessPriority", "Settings.Priority",
+			  {{msg("Settings.PriorityNormal"), QStringLiteral("Normal")},
+			   {msg("Settings.PriorityAbove"), QStringLiteral("AboveNormal")},
+			   {msg("Settings.PriorityHigh"), QStringLiteral("High")},
+			   {msg("Settings.PriorityBelow"), QStringLiteral("BelowNormal")},
+			   {msg("Settings.PriorityIdle"), QStringLiteral("Idle")}},
+			  FX_PRIORITY, "Settings.PriorityHint");
+#endif
+		addBool(more, page, APP, "General", "BrowserHWAccel", "Settings.BrowserAccel", FX_RESTART,
+			"Settings.BrowserAccelHint");
+		more->addWidget(hintLabel(msg("Settings.RestartHint"), page));
+
 		layout->addStretch(1);
 		return page;
 	}
 
 	bool apply()
 	{
-		/* Imagem: só quando mudou, e com nada no ar (o programa não troca a imagem com saída ligada). */
-		int size = sizeGroup->checkedId();
-		int fps = fpsGroup->checkedId();
-		bool imageChanged = (size >= 0 && size != startSize) || (fps >= 0 && fps != startFps);
-		if (imageChanged) {
-			if (somethingOnAir()) {
-				QMessageBox::information(this, msg("Settings.Title"), msg("Settings.ImageBusy"));
-				parts->setCurrentRow(0);
-				return false;
+		/* Imagem: só com nada no ar (o programa não troca a imagem com saída ligada). */
+		uint32_t cx = 0, cy = 0;
+		QString wantSize = outSize->currentText().trimmed();
+		bool sizeChanged = wantSize != startOutSize;
+		if (sizeChanged && !parseSize(wantSize, cx, cy)) {
+			parts->setCurrentRow(0);
+			QMessageBox::information(this, msg("Settings.Title"), msg("Settings.BadSize"));
+			return false;
+		}
+		QString wantFps = fpsCommon->currentData().toString();
+		bool fpsChanged = wantFps != startFps && !wantFps.isEmpty();
+
+		int effects = 0;
+		for (const Option &o : options) {
+			if (o.changed()) {
+				effects |= o.effect;
 			}
-			config_t *profile = obs_frontend_get_profile_config();
-			if (profile) {
-				if (size >= 0 && size != startSize) {
-					config_set_uint(profile, "Video", "OutputCX", size == 0 ? 1920 : 1280);
-					config_set_uint(profile, "Video", "OutputCY", size == 0 ? 1080 : 720);
-				}
-				if (fps >= 0 && fps != startFps) {
-					config_set_uint(profile, "Video", "FPSType", 0);
-					config_set_string(profile, "Video", "FPSCommon", fps == 0 ? "30" : "60");
-				}
-				config_save_safe(profile, "tmp", nullptr);
-				obs_frontend_reset_video();
-				blog(LOG_INFO, "[projeto-live] configurações: imagem %s, %s quadros",
-				     size == 1 ? "720p" : "1080p", fps == 1 ? "60" : "30");
+		}
+		bool videoChanged = sizeChanged || fpsChanged || (effects & FX_VIDEO);
+		if (videoChanged && somethingOnAir()) {
+			QMessageBox::information(this, msg("Settings.Title"), msg("Settings.ImageBusy"));
+			parts->setCurrentRow(0);
+			return false;
+		}
+
+		config_t *profile = obs_frontend_get_profile_config();
+		if (profile && sizeChanged) {
+			config_set_uint(profile, "Video", "OutputCX", cx);
+			config_set_uint(profile, "Video", "OutputCY", cy);
+		}
+		if (profile && fpsChanged) {
+			config_set_uint(profile, "Video", "FPSType", 0);
+			config_set_string(profile, "Video", "FPSCommon", wantFps.toUtf8().constData());
+		}
+
+		/* Tudo de "Mais opções" (e o resto ligado a um lugar das configurações). */
+		for (const Option &o : options) {
+			if (o.changed()) {
+				o.save();
 			}
 		}
 
@@ -926,7 +1516,6 @@ private:
 		}
 
 		/* Teclas */
-		config_t *profile = obs_frontend_get_profile_config();
 		for (KeyRow &row : keys) {
 			if (!row.changed) {
 				continue;
@@ -943,15 +1532,11 @@ private:
 				obs_data_array_release(array);
 			}
 		}
-		if (profile) {
-			config_save_safe(profile, "tmp", nullptr);
-		}
 
 		/* Geral */
 		config_t *user = obs_frontend_get_user_config();
 		if (user) {
 			config_set_bool(user, "General", "ConfirmOnExit", confirm->isChecked());
-			config_save_safe(user, "tmp", nullptr);
 		}
 #ifdef _WIN32
 		if (startup && startup->isChecked() != startupOn() && !setStartup(startup->isChecked())) {
@@ -959,7 +1544,33 @@ private:
 		}
 #endif
 
+		if (profile) {
+			config_save_safe(profile, "tmp", nullptr);
+		}
+		if (user) {
+			config_save_safe(user, "tmp", nullptr);
+		}
+		if (config_t *app = obs_frontend_get_app_config()) {
+			config_save_safe(app, "tmp", nullptr);
+		}
+
+		if (videoChanged) {
+			obs_frontend_reset_video();
+			blog(LOG_INFO, "[projeto-live] configurações: imagem %s, quadros %s", wantSize.toUtf8().constData(),
+			     wantFps.isEmpty() ? "(como estava)" : wantFps.toUtf8().constData());
+		}
+		if (effects & FX_UI) {
+			if (QObject *main = static_cast<QObject *>(obs_frontend_get_main_window())) {
+				QMetaObject::invokeMethod(main, "PlApplyUiSettings", Qt::QueuedConnection);
+			}
+		}
+		if (effects & FX_PRIORITY) {
+			applyPriority();
+		}
 		obs_frontend_save();
+		if (effects & FX_RESTART) {
+			QMessageBox::information(this, msg("Settings.Title"), msg("Settings.RestartNow"));
+		}
 		return true;
 	}
 };
@@ -986,6 +1597,7 @@ void pl_settings_window_load(void)
 	}
 	keysOn = true;
 	obs_frontend_add_save_callback(saveLoadKeys, nullptr);
+	applyPriority();
 }
 
 void pl_settings_window_unload(void)

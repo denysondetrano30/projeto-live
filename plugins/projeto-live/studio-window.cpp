@@ -1153,14 +1153,32 @@ public:
 		recordButton = new QPushButton(this);
 		recordButton->setMinimumHeight(32);
 		recordButton->setFocusPolicy(Qt::NoFocus);
-		connect(recordButton, &QPushButton::clicked, this, []() { toggleRecord(); });
-		/* 29/11: botão direito no Gravar abre "Transmitir e gravar" já na parte da gravação. */
+		connect(recordButton, &QPushButton::clicked, this, [this]() { clickRecord(); });
+		/* 29/11: botão direito no Gravar abre "Transmitir e gravar" já na parte da gravação.
+		 * 02/12: e os "últimos minutos" (quando ligados nas Configurações): ligar/parar e salvar. */
 		recordButton->setContextMenuPolicy(Qt::CustomContextMenu);
 		connect(recordButton, &QPushButton::customContextMenuRequested, this, [this](const QPoint &pos) {
 			QMenu menu(this);
 			QAction *open = menu.addAction(msg("Studio.RecordSettings"));
-			if (menu.exec(recordButton->mapToGlobal(pos)) == open) {
+			QAction *replaySave = nullptr, *replayToggle = nullptr;
+			if (replayConfigured()) {
+				menu.addSeparator();
+				bool on = obs_frontend_replay_buffer_active();
+				replaySave = menu.addAction(msg("Studio.ReplaySave"));
+				replaySave->setEnabled(on);
+				replayToggle = menu.addAction(msg(on ? "Studio.ReplayStop" : "Studio.ReplayStart"));
+			}
+			QAction *chosen = menu.exec(recordButton->mapToGlobal(pos));
+			if (chosen && chosen == open) {
 				pl_record_window_open(this);
+			} else if (chosen && chosen == replaySave) {
+				obs_frontend_replay_buffer_save();
+			} else if (chosen && chosen == replayToggle) {
+				if (obs_frontend_replay_buffer_active()) {
+					obs_frontend_replay_buffer_stop();
+				} else {
+					obs_frontend_replay_buffer_start();
+				}
 			}
 		});
 		top->addWidget(recordButton);
@@ -1889,7 +1907,14 @@ private:
 	/* Parar a transmissão pergunta antes (um clique sem querer derrubaria a live). */
 	void toggleStream()
 	{
+		config_t *user = obs_frontend_get_user_config();
 		if (!pl_multistream_active()) {
+			/* 02/12: Configurações › Geral › "Perguntar antes de começar a transmissão". */
+			if (user && config_get_bool(user, "BasicWindow", "WarnBeforeStartingStream") &&
+			    QMessageBox::question(this, msg("Studio.StreamStart"), msg("Studio.StreamStartConfirm")) !=
+				    QMessageBox::Yes) {
+				return;
+			}
 			/*
 			 * Parte G4: antes de entrar no ar, confere as chaves (na hora, sem ligar para a
 			 * plataforma). Só aparece se houver problema: chave velha, sem chave ou endereço no
@@ -1914,7 +1939,11 @@ private:
 				}
 			}
 			/* Sem destino marcado não há para onde transmitir: oferece abrir a janela Destinos. */
-			if (pl_multistream_start() == 0) {
+			int started = (int)pl_multistream_start();
+			if (started > 0) {
+				startedWithStream();
+			}
+			if (started == 0) {
 				/* 30/11: tem destino marcado, mas de outro formato (ex.: só verticais no "Só horizontal"). */
 				bool otherFormat = false;
 				for (size_t i = 0; i < pl_multistream_count(); i++) {
@@ -1940,7 +1969,56 @@ private:
 		if (QMessageBox::question(this, msg("Studio.StreamStop"), msg("Studio.StreamStopConfirm")) ==
 		    QMessageBox::Yes) {
 			pl_multistream_stop();
+			stoppedWithStream();
 		}
+	}
+
+	/* 02/12: o que as Configurações mandam ligar junto com a transmissão: a gravação ("Gravar junto
+	 * quando transmitir") e a gravação dos últimos minutos (Transmitir e gravar › Gravação). */
+	static bool replayConfigured()
+	{
+		config_t *profile = obs_frontend_get_profile_config();
+		if (!profile) {
+			return false;
+		}
+		const char *mode = config_get_string(profile, "Output", "Mode");
+		bool advanced = mode && strcmp(mode, "Advanced") == 0;
+		return config_get_bool(profile, advanced ? "AdvOut" : "SimpleOutput", "RecRB");
+	}
+
+	void startedWithStream()
+	{
+		config_t *user = obs_frontend_get_user_config();
+		if (user && config_get_bool(user, "BasicWindow", "RecordWhenStreaming") && !pl_record_active()) {
+			toggleRecord();
+		}
+		if (replayConfigured() && !obs_frontend_replay_buffer_active()) {
+			obs_frontend_replay_buffer_start();
+		}
+	}
+
+	void stoppedWithStream()
+	{
+		config_t *user = obs_frontend_get_user_config();
+		if (user && config_get_bool(user, "BasicWindow", "RecordWhenStreaming") &&
+		    !config_get_bool(user, "BasicWindow", "KeepRecordingWhenStreamStops") && pl_record_active()) {
+			toggleRecord();
+		}
+		if (obs_frontend_replay_buffer_active()) {
+			obs_frontend_replay_buffer_stop();
+		}
+	}
+
+	/* O clique no Gravar: parar pergunta antes se as Configurações pedirem. */
+	void clickRecord()
+	{
+		config_t *user = obs_frontend_get_user_config();
+		if (pl_record_active() && user && config_get_bool(user, "BasicWindow", "WarnBeforeStoppingRecord") &&
+		    QMessageBox::question(this, msg("Studio.RecordStopTitle"), msg("Studio.RecordStopConfirm")) !=
+			    QMessageBox::Yes) {
+			return;
+		}
+		toggleRecord();
 	}
 
 	/* O menu do formato: as três escolhas com uma linha de explicação cada. */

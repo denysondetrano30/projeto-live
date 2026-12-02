@@ -403,12 +403,90 @@ private:
 		case OBS_PROPERTY_EDITABLE_LIST:
 			addEditableList(p, column, settings);
 			break;
+		case OBS_PROPERTY_FRAME_RATE:
+			addFrameRate(p, column, settings);
+			break;
 		default:
-			/* Quadros por segundo (raro nas entradas) ainda não tem desenho nosso. */
 			blog(LOG_INFO, "[projeto-live] propriedade '%s' sem desenho nosso (tipo %d)", name ? name : "",
 			     (int)obs_property_get_type(p));
 			break;
 		}
+	}
+
+	/* 02/12: quadros por segundo (câmeras USB, placas de captura): uma lista com as opções da
+	 * entrada ("Igual à saída"...) e os valores comuns que cabem nas faixas que a entrada aceita. */
+	void addFrameRate(obs_property_t *p, QVBoxLayout *column, obs_data_t *settings)
+	{
+		const char *name = obs_property_name(p);
+		media_frames_per_second now = {0, 0};
+		const char *nowOption = nullptr;
+		obs_data_get_frames_per_second(settings, name, &now, &nowOption);
+
+		auto *combo = new QComboBox();
+		combo->setMinimumWidth(220);
+		int current = -1;
+		/* Itens: opção (texto) ou valor (num/den) em "o:nome" ou "f:num/den". */
+		for (size_t i = 0; i < obs_property_frame_rate_options_count(p); i++) {
+			const char *option = obs_property_frame_rate_option_name(p, i);
+			const char *text = obs_property_frame_rate_option_description(p, i);
+			combo->addItem(QString::fromUtf8(text ? text : option), QStringLiteral("o:") + QString::fromUtf8(option));
+			if (nowOption && option && strcmp(nowOption, option) == 0) {
+				current = combo->count() - 1;
+			}
+		}
+		struct Common {
+			uint32_t num, den;
+			const char *text;
+		};
+		static const Common common[] = {{60, 1, "60"},	     {60000, 1001, "59,94"}, {50, 1, "50"},
+						 {30, 1, "30"},	     {30000, 1001, "29,97"}, {25, 1, "25"},
+						 {24, 1, "24"},	     {24000, 1001, "23,976"}, {15, 1, "15"},
+						 {10, 1, "10"}};
+		size_t ranges = obs_property_frame_rate_fps_ranges_count(p);
+		for (const Common &c : common) {
+			double fps = (double)c.num / c.den;
+			bool fits = ranges == 0;
+			for (size_t r = 0; r < ranges && !fits; r++) {
+				media_frames_per_second lo = obs_property_frame_rate_fps_range_min(p, r);
+				media_frames_per_second hi = obs_property_frame_rate_fps_range_max(p, r);
+				double low = lo.denominator ? (double)lo.numerator / lo.denominator : 0.0;
+				double high = hi.denominator ? (double)hi.numerator / hi.denominator : 0.0;
+				fits = fps >= low - 0.001 && fps <= high + 0.001;
+			}
+			if (!fits) {
+				continue;
+			}
+			combo->addItem(QString::fromUtf8(c.text), QStringLiteral("f:%1/%2").arg(c.num).arg(c.den));
+			if (!nowOption && now.denominator && (uint64_t)now.numerator * c.den == (uint64_t)c.num * now.denominator) {
+				current = combo->count() - 1;
+			}
+		}
+		if (current < 0 && !nowOption && now.denominator) {
+			combo->addItem(QString::number((double)now.numerator / now.denominator, 'f', 3),
+				       QStringLiteral("f:%1/%2").arg(now.numerator).arg(now.denominator));
+			current = combo->count() - 1;
+		}
+		combo->setCurrentIndex(current);
+		connect(combo, &QComboBox::currentIndexChanged, this, [this, p, combo](int) {
+			QString data = combo->currentData().toString();
+			if (data.isEmpty()) {
+				return;
+			}
+			obs_data_t *s = obs_source_get_settings(source);
+			media_frames_per_second fps = {0, 0};
+			QByteArray option;
+			if (data.startsWith(QStringLiteral("o:"))) {
+				option = data.mid(2).toUtf8();
+			} else {
+				QStringList parts = data.mid(2).split(QLatin1Char('/'));
+				fps.numerator = parts.value(0).toUInt();
+				fps.denominator = parts.value(1).toUInt();
+			}
+			obs_data_set_frames_per_second(s, obs_property_name(p), fps, option.isEmpty() ? nullptr : option.constData());
+			changed(p, s);
+			obs_data_release(s);
+		});
+		addRow(p, column, combo);
 	}
 
 	void addInt(obs_property_t *p, QVBoxLayout *column, obs_data_t *settings)

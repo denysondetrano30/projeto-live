@@ -43,6 +43,34 @@
 #define RECONNECT_SECONDS 10
 #define DEFAULT_KBPS 6000
 
+/* 02/12: as Configurações (Transmitir e gravar › Avançado) podem mudar a volta sozinha. Guardado no
+ * perfil em "SomunOut" (o OBS usa outros números por padrão: 2 s e 25 vezes). */
+static int reconnect_tries(void)
+{
+	config_t *profile = obs_frontend_get_profile_config();
+	if (!profile) {
+		return RECONNECT_TRIES;
+	}
+	if (config_has_user_value(profile, "SomunOut", "Reconnect") && !config_get_bool(profile, "SomunOut", "Reconnect")) {
+		return 0;
+	}
+	if (!config_has_user_value(profile, "SomunOut", "MaxRetries")) {
+		return RECONNECT_TRIES;
+	}
+	int tries = (int)config_get_int(profile, "SomunOut", "MaxRetries");
+	return tries < 1 ? 1 : tries;
+}
+
+static int reconnect_seconds(void)
+{
+	config_t *profile = obs_frontend_get_profile_config();
+	if (!profile || !config_has_user_value(profile, "SomunOut", "RetryDelay")) {
+		return RECONNECT_SECONDS;
+	}
+	int seconds = (int)config_get_int(profile, "SomunOut", "RetryDelay");
+	return seconds < 1 ? 1 : seconds;
+}
+
 struct dest {
 	struct pl_dest_info info;
 
@@ -487,7 +515,22 @@ static void dest_start(struct dest *d)
 	d->service = obs_service_create_private("rtmp_custom", name, service_settings);
 	obs_data_release(service_settings);
 
-	d->output = obs_output_create("rtmp_output", name, NULL, NULL);
+	/* 02/12: rede e atraso das Configurações (nos mesmos lugares da janela antiga). */
+	config_t *profile = obs_frontend_get_profile_config();
+	obs_data_t *output_settings = obs_data_create();
+	if (profile) {
+		const char *bind_ip = config_get_string(profile, "Output", "BindIP");
+		const char *ip_family = config_get_string(profile, "Output", "IPFamily");
+		obs_data_set_string(output_settings, "bind_ip", bind_ip && *bind_ip ? bind_ip : "default");
+		obs_data_set_string(output_settings, "ip_family", ip_family && *ip_family ? ip_family : "IPv4+IPv6");
+		obs_data_set_bool(output_settings, "new_socket_loop_enabled",
+				  config_get_bool(profile, "Output", "NewSocketLoopEnable"));
+		obs_data_set_bool(output_settings, "low_latency_mode_enabled",
+				  config_get_bool(profile, "Output", "LowLatencyEnable"));
+		obs_data_set_bool(output_settings, "dyn_bitrate", config_get_bool(profile, "Output", "DynamicBitrate"));
+	}
+	d->output = obs_output_create("rtmp_output", name, output_settings, NULL);
+	obs_data_release(output_settings);
 	if (!d->service || !d->output) {
 		dest_release(d);
 		set_state(d, PL_DEST_ERROR, obs_module_text("Stream.Error.Other"));
@@ -497,7 +540,11 @@ static void dest_start(struct dest *d)
 	obs_output_set_service(d->output, d->service);
 	obs_output_set_video_encoder(d->output, *shared);
 	obs_output_set_audio_encoder(d->output, shared_audio, 0);
-	obs_output_set_reconnect_settings(d->output, RECONNECT_TRIES, RECONNECT_SECONDS);
+	obs_output_set_reconnect_settings(d->output, reconnect_tries(), reconnect_seconds());
+	if (profile && config_get_bool(profile, "Output", "DelayEnable")) {
+		obs_output_set_delay(d->output, (uint32_t)config_get_uint(profile, "Output", "DelaySec"),
+				     config_get_bool(profile, "Output", "DelayPreserve") ? OBS_OUTPUT_DELAY_PRESERVE : 0);
+	}
 
 	signal_handler_t *signals = obs_output_get_signal_handler(d->output);
 	signal_handler_connect(signals, "start", on_start, d);
@@ -840,7 +887,7 @@ void pl_multistream_get_status(size_t index, struct pl_dest_status *status)
 	status->state = d->state;
 	snprintf(status->error, sizeof(status->error), "%s", d->error);
 	status->tries = d->tries;
-	status->max_tries = RECONNECT_TRIES;
+	status->max_tries = reconnect_tries();
 	pthread_mutex_unlock(&state_mutex);
 	status->total_bytes = d->output ? obs_output_get_total_bytes(d->output) : 0;
 	status->frames_dropped = d->output ? obs_output_get_frames_dropped(d->output) : 0;

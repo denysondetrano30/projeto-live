@@ -2063,6 +2063,23 @@ void OBSBasic::SetDisplayAffinity(QWindow *window)
 #endif
 }
 
+/* somun live (02/12): a nossa janela de Configurações gravou opções da prévia, dos projetores, das
+ * teclas e da captura de tela; aplica na hora, como a janela antiga fazia ao salvar. */
+void OBSBasic::PlApplyUiSettings()
+{
+	UpdatePreviewSafeAreas();
+	UpdatePreviewSpacingHelpers();
+	UpdatePreviewOverflowSettings();
+	UpdateProjectorHideCursor();
+	UpdateProjectorAlwaysOnTop(config_get_bool(App()->GetUserConfig(), "BasicWindow", "ProjectorAlwaysOnTop"));
+	App()->UpdateHotkeyFocusSetting();
+	for (QWindow *window : QGuiApplication::allWindows()) {
+		if (window->isVisible()) {
+			SetDisplayAffinity(window);
+		}
+	}
+}
+
 void OBSBasic::OnEvent(enum obs_frontend_event event)
 {
 	if (api) {

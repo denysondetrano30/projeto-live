@@ -817,6 +817,7 @@ public:
 		form->addRow(moduleText("Out.Encoder"), encoder);
 		form->addRow(moduleText("Out.Preset"), preset);
 		form->addRow(moduleText("Out.Audio"), audio);
+		addStreamExtras(form, advanced);
 		advanced->hide();
 		layout->addWidget(advanced);
 		connect(more, &QToolButton::toggled, this, [more, advanced](bool open) {
@@ -886,6 +887,7 @@ public:
 		fixRow->addStretch(1);
 		recForm->addRow(moduleText("Out.Stuck"), fixRow);
 		rec->addLayout(recForm);
+		addRecordExtras(rec, recordBox);
 		/* recordBox fica fora deste layout: a janela põe a gravação depois dos destinos. */
 
 		connect(change, &QPushButton::clicked, this, [this]() {
@@ -921,6 +923,11 @@ public:
 
 	void commit()
 	{
+		/* 02/12: as opções a mais (atraso, volta sozinha, rede, últimos minutos, nomes, faixas...);
+		 * antes do writeOut, que grava o perfil e refaz as saídas. */
+		for (auto &save : extraSaves) {
+			save();
+		}
 		out.kbps = bitrate->value();
 		out.encoderId = encoder->currentData().toString();
 		out.preset = preset->currentData().toString();
@@ -937,6 +944,242 @@ private:
 		auto *label = new QLabel(text, this);
 		label->setStyleSheet(QStringLiteral("color: #8C8C8C; font-size: 11px; letter-spacing: 1px;"));
 		return label;
+	}
+
+	/* ---------- 02/12: o resto da aba Saída antiga, no nosso layout ---------- */
+
+	std::vector<std::function<void()>> extraSaves;
+
+	static bool profileBool(const char *section, const char *key, bool fallback)
+	{
+		config_t *p = obs_frontend_get_profile_config();
+		if (!p) {
+			return fallback;
+		}
+		return config_has_user_value(p, section, key) || !fallback ? config_get_bool(p, section, key) : fallback;
+	}
+
+	static int profileInt(const char *section, const char *key, int fallback)
+	{
+		config_t *p = obs_frontend_get_profile_config();
+		if (!p) {
+			return fallback;
+		}
+		int value = (int)config_get_int(p, section, key);
+		return config_has_user_value(p, section, key) || value != 0 ? value : fallback;
+	}
+
+	QCheckBox *extraBool(QFormLayout *form, QWidget *parent, const char *section, const char *key, const char *text,
+			     bool fallback = false)
+	{
+		auto *box = new QCheckBox(moduleText(text), parent);
+		box->setChecked(profileBool(section, key, fallback));
+		box->setStyleSheet(QStringLiteral("QCheckBox { color: #F2F2F2; }"));
+		form->addRow(QString(), box);
+		connect(box, &QCheckBox::toggled, this, [this](bool) { changed(); });
+		extraSaves.push_back([box, section, key]() {
+			if (config_t *p = obs_frontend_get_profile_config()) {
+				config_set_bool(p, section, key, box->isChecked());
+			}
+		});
+		return box;
+	}
+
+	QSpinBox *extraInt(QFormLayout *form, QWidget *parent, const char *section, const char *key, const char *title,
+			   int minimum, int maximum, const QString &suffix, int fallback = 0)
+	{
+		auto *spin = new QSpinBox(parent);
+		spin->setRange(minimum, maximum);
+		spin->setSuffix(suffix);
+		spin->setValue(profileInt(section, key, fallback));
+		spin->setMaximumWidth(160);
+		form->addRow(moduleText(title), spin);
+		connect(spin, &QSpinBox::valueChanged, this, [this](int) { changed(); });
+		extraSaves.push_back([spin, section, key]() {
+			if (config_t *p = obs_frontend_get_profile_config()) {
+				config_set_int(p, section, key, spin->value());
+			}
+		});
+		return spin;
+	}
+
+	QLineEdit *extraText(QFormLayout *form, QWidget *parent, const char *section, const char *key, const char *title)
+	{
+		config_t *p = obs_frontend_get_profile_config();
+		const char *raw = p ? config_get_string(p, section, key) : nullptr;
+		auto *edit = new QLineEdit(QString::fromUtf8(raw ? raw : ""), parent);
+		form->addRow(moduleText(title), edit);
+		connect(edit, &QLineEdit::textEdited, this, [this](const QString &) { changed(); });
+		extraSaves.push_back([edit, section, key]() {
+			if (config_t *c = obs_frontend_get_profile_config()) {
+				config_set_string(c, section, key, edit->text().toUtf8().constData());
+			}
+		});
+		return edit;
+	}
+
+	QComboBox *extraChoice(QFormLayout *form, QWidget *parent, const char *section, const char *key, const char *title,
+			       const std::vector<std::pair<QString, QString>> &items)
+	{
+		config_t *p = obs_frontend_get_profile_config();
+		const char *raw = p ? config_get_string(p, section, key) : nullptr;
+		QString start = QString::fromUtf8(raw ? raw : "");
+		auto *combo = new QComboBox(parent);
+		for (const auto &item : items) {
+			combo->addItem(item.first, item.second);
+		}
+		int at = combo->findData(start);
+		if (at < 0 && !start.isEmpty()) {
+			combo->addItem(start, start);
+			at = combo->count() - 1;
+		}
+		combo->setCurrentIndex(std::max(at, 0));
+		form->addRow(moduleText(title), combo);
+		connect(combo, &QComboBox::currentIndexChanged, this, [this](int) { changed(); });
+		extraSaves.push_back([combo, section, key]() {
+			if (config_t *c = obs_frontend_get_profile_config()) {
+				config_set_string(c, section, key, combo->currentData().toString().toUtf8().constData());
+			}
+		});
+		return combo;
+	}
+
+	QLabel *extraHint(QFormLayout *form, QWidget *parent, const char *text)
+	{
+		auto *label = new QLabel(moduleText(text), parent);
+		label->setWordWrap(true);
+		label->setStyleSheet(QStringLiteral("color: #8C8C8C;"));
+		form->addRow(QString(), label);
+		return label;
+	}
+
+	QLabel *extraTitle(QFormLayout *form, QWidget *parent, const char *text)
+	{
+		auto *label = new QLabel(moduleText(text), parent);
+		label->setStyleSheet(QStringLiteral("color: #8C8C8C; font-size: 11px; letter-spacing: 1px; padding-top: 8px;"));
+		form->addRow(label);
+		return label;
+	}
+
+	/* Transmissão › Avançado: atraso, volta sozinha (a nossa transmissão lê de "SomunOut") e rede. */
+	void addStreamExtras(QFormLayout *form, QWidget *parent)
+	{
+		extraTitle(form, parent, "Out.DelayTitle");
+		extraBool(form, parent, "Output", "DelayEnable", "Out.Delay");
+		extraInt(form, parent, "Output", "DelaySec", "Out.DelaySec", 1, 1800, QStringLiteral(" s"), 20);
+		extraBool(form, parent, "Output", "DelayPreserve", "Out.DelayPreserve", true);
+		extraHint(form, parent, "Out.DelayHint");
+
+		extraTitle(form, parent, "Out.ReconnectTitle");
+		extraBool(form, parent, "SomunOut", "Reconnect", "Out.Reconnect", true);
+		extraInt(form, parent, "SomunOut", "RetryDelay", "Out.RetryDelay", 1, 30, QStringLiteral(" s"), 10);
+		extraInt(form, parent, "SomunOut", "MaxRetries", "Out.MaxRetries", 1, 10000, QString(), 20);
+
+		extraTitle(form, parent, "Out.NetworkTitle");
+		std::vector<std::pair<QString, QString>> addresses = {{moduleText("Out.BindDefault"), QStringLiteral("default")}};
+		obs_properties_t *props = obs_get_output_properties("rtmp_output");
+		obs_property_t *bind = props ? obs_properties_get(props, "bind_ip") : nullptr;
+		for (size_t i = 0; bind && i < obs_property_list_item_count(bind); i++) {
+			QString value = QString::fromUtf8(obs_property_list_item_string(bind, i));
+			if (value != QStringLiteral("default")) {
+				addresses.emplace_back(QString::fromUtf8(obs_property_list_item_name(bind, i)), value);
+			}
+		}
+		if (props) {
+			obs_properties_destroy(props);
+		}
+		extraChoice(form, parent, "Output", "BindIP", "Out.BindIP", addresses);
+		extraChoice(form, parent, "Output", "IPFamily", "Out.IPFamily",
+			    {{moduleText("Out.IPBoth"), QStringLiteral("IPv4+IPv6")},
+			     {QStringLiteral("IPv4"), QStringLiteral("IPv4")},
+			     {QStringLiteral("IPv6"), QStringLiteral("IPv6")}});
+#ifdef _WIN32
+		extraBool(form, parent, "Output", "NewSocketLoopEnable", "Out.NewSocket");
+		extraBool(form, parent, "Output", "LowLatencyEnable", "Out.LowLatency");
+#endif
+		extraBool(form, parent, "Output", "DynamicBitrate", "Out.DynBitrate");
+		extraHint(form, parent, "Out.NetworkHint");
+	}
+
+	/* Gravação › Mais opções: últimos minutos, nomes dos arquivos, faixas de som e dividir. */
+	void addRecordExtras(QVBoxLayout *rec, QWidget *parent)
+	{
+		bool advancedMode = outAdvanced();
+		const char *section = advancedMode ? "AdvOut" : "SimpleOutput";
+
+		auto *more = new QToolButton(parent);
+		more->setText(moduleText("Out.RecordMore"));
+		more->setCheckable(true);
+		more->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+		more->setArrowType(Qt::RightArrow);
+		more->setStyleSheet(QStringLiteral("QToolButton { border: none; color: #A8A8A8; padding: 0; }"));
+		rec->addWidget(more);
+		auto *box = new QWidget(parent);
+		auto *form = new QFormLayout(box);
+		form->setContentsMargins(14, 0, 0, 0);
+		box->hide();
+		rec->addWidget(box);
+		connect(more, &QToolButton::toggled, this, [more, box](bool open) {
+			more->setArrowType(open ? Qt::DownArrow : Qt::RightArrow);
+			box->setVisible(open);
+		});
+
+		extraTitle(form, box, "Out.ReplayTitle");
+		extraBool(form, box, section, "RecRB", "Out.Replay");
+		extraInt(form, box, section, "RecRBTime", "Out.ReplayTime", 5, 21600, QStringLiteral(" s"), 20);
+		extraInt(form, box, section, "RecRBSize", "Out.ReplaySize", 10, 32768, QStringLiteral(" MB"), 512);
+		extraText(form, box, "SimpleOutput", "RecRBPrefix", "Out.ReplayPrefix");
+		extraText(form, box, "SimpleOutput", "RecRBSuffix", "Out.ReplaySuffix");
+		extraHint(form, box, "Out.ReplayHint");
+
+		extraTitle(form, box, "Out.FilesTitle");
+		extraText(form, box, "Output", "FilenameFormatting", "Out.FileName");
+		extraHint(form, box, "Out.FileNameHint");
+		extraBool(form, box, section, advancedMode ? "RecFileNameWithoutSpace" : "FileNameWithoutSpace", "Out.NoSpace");
+		extraBool(form, box, "Output", "OverwriteIfExists", "Out.Overwrite");
+
+		/* Faixas de som da gravação (RecTracks: um bit por faixa). */
+		extraTitle(form, box, "Out.TracksTitle");
+		config_t *p = obs_frontend_get_profile_config();
+		int tracks = p ? (int)config_get_int(p, section, "RecTracks") : 1;
+		auto *trackRow = new QHBoxLayout();
+		std::vector<QCheckBox *> trackBoxes;
+		for (int i = 0; i < 6; i++) {
+			auto *t = new QCheckBox(QString::number(i + 1), box);
+			t->setChecked((tracks & (1 << i)) != 0);
+			t->setStyleSheet(QStringLiteral("QCheckBox { color: #F2F2F2; }"));
+			connect(t, &QCheckBox::toggled, this, [this](bool) { changed(); });
+			trackRow->addWidget(t);
+			trackBoxes.push_back(t);
+		}
+		trackRow->addStretch(1);
+		form->addRow(moduleText("Out.Tracks"), trackRow);
+		extraHint(form, box, advancedMode ? "Out.TracksHintAdv" : "Out.TracksHint");
+		extraSaves.push_back([trackBoxes, section]() {
+			int bits = 0;
+			for (size_t i = 0; i < trackBoxes.size(); i++) {
+				if (trackBoxes[i]->isChecked()) {
+					bits |= 1 << i;
+				}
+			}
+			if (config_t *c = obs_frontend_get_profile_config()) {
+				config_set_int(c, section, "RecTracks", bits ? bits : 1);
+			}
+		});
+
+		/* Dividir a gravação: só existe no modo de saída avançado. */
+		if (advancedMode) {
+			extraTitle(form, box, "Out.SplitTitle");
+			extraBool(form, box, "AdvOut", "RecSplitFile", "Out.Split");
+			extraChoice(form, box, "AdvOut", "RecSplitFileType", "Out.SplitType",
+				    {{moduleText("Out.SplitTime"), QStringLiteral("Time")},
+				     {moduleText("Out.SplitSize"), QStringLiteral("Size")},
+				     {moduleText("Out.SplitManual"), QStringLiteral("Manual")}});
+			extraInt(form, box, "AdvOut", "RecSplitFileTime", "Out.SplitMinutes", 1, 525600,
+				 QStringLiteral(" min"), 15);
+			extraInt(form, box, "AdvOut", "RecSplitFileSize", "Out.SplitMegs", 20, 8192000,
+				 QStringLiteral(" MB"), 2048);
+		}
 	}
 
 	/* Um pedaço da escolha (Leve | Boa | Alta): o marcado fica branco com letra preta. */

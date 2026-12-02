@@ -291,6 +291,8 @@ public slots:
 	void close();
 	/* somun live (29/11): a janela "Transmitir e gravar" mudou a aba Saída; refaz as saídas. */
 	void PlResetOutputs();
+	/* somun live (02/12): a nossa janela de Configurações mudou opções da prévia/projetores/teclas. */
+	void PlApplyUiSettings();
 	void UpdatePatronJson(const std::string &text, const std::string &error);
 	void UpdateEditMenu();
 	void applicationShutdown() noexcept;
