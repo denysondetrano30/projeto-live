@@ -28,6 +28,7 @@
 #include <obs-frontend-api.h>
 #include <obs-module.h>
 #include <obs.hpp>
+#include <util/config-file.h>
 #if !defined(_WIN32) && !defined(__APPLE__)
 #include <obs-nix-platform.h>
 #endif
@@ -75,6 +76,7 @@
 #include <cstdio>
 #include <functional>
 #include <memory>
+#include <atomic>
 #include <mutex>
 #include <vector>
 
@@ -107,6 +109,9 @@ obs_source_t *editingScene()
 
 /* A Prévia horizontal (nossa janela): a cena em que se mexe e a cópia dela para a thread de vídeo. */
 std::mutex horizontalMutex;
+/* Configurações › Geral › Prévia (lidas a cada 200 ms, fora do desenho). */
+std::atomic<bool> showSafeAreas{false};
+std::atomic<bool> showSpacing{true};
 obs_weak_source_t *horizontalScene = nullptr;
 
 /* Nova referência: a cena da Prévia, ou a do ar sem modo estúdio (só na thread da interface). */
@@ -443,9 +448,48 @@ void releaseLabels()
 	}
 }
 
+/* A área segura (como na prévia antiga): 3,5% e 5% das bordas, o miolo 4:3 e as marcas do meio. */
+void drawSafeAreas(float w, float h)
+{
+	if (!showSafeAreas.load()) {
+		return;
+	}
+	const float action = 0.035f, graphics = 0.05f, fourByThree = 0.1625f, line = 0.1f;
+	gs_effect_t *solid = obs_get_base_effect(OBS_EFFECT_SOLID);
+	vec4 gray;
+	vec4_set(&gray, 0.82f, 0.82f, 0.82f, 1.0f);
+	gs_effect_set_vec4(gs_effect_get_param_by_name(solid, "color"), &gray);
+	auto box = [w, h](float left, float top) {
+		gs_render_start(true);
+		gs_vertex2f(left * w, top * h);
+		gs_vertex2f((1.0f - left) * w, top * h);
+		gs_vertex2f((1.0f - left) * w, (1.0f - top) * h);
+		gs_vertex2f(left * w, (1.0f - top) * h);
+		gs_vertex2f(left * w, top * h);
+		gs_render_stop(GS_LINESTRIP);
+	};
+	auto segment = [w, h](float x1, float y1, float x2, float y2) {
+		gs_render_start(true);
+		gs_vertex2f(x1 * w, y1 * h);
+		gs_vertex2f(x2 * w, y2 * h);
+		gs_render_stop(GS_LINESTRIP);
+	};
+	while (gs_effect_loop(solid, "Solid")) {
+		box(action, action);
+		box(graphics, graphics);
+		box(fourByThree, graphics);
+		segment(0.0f, 0.5f, line, 0.5f);
+		segment(0.5f, 0.0f, 0.5f, line);
+		segment(1.0f, 0.5f, 1.0f - line, 0.5f);
+	}
+}
+
 /* Uma linha da fonte até a borda da tela, com a medida em px no meio. */
 void drawSpacing(int index, bool horizontal, float x1, float y1, float x2, float y2, float pixelsPerUnit)
 {
+	if (!showSpacing.load()) {
+		return;
+	}
 	int px = (int)std::lround(horizontal ? x2 - x1 : y2 - y1);
 	if (px <= 0) {
 		return;
@@ -791,6 +835,9 @@ void drawVertical(void *data, uint32_t cx, uint32_t cy)
 		shown = pl_vertical_active_scene(canvas);
 	}
 	/* A moldura só aparece onde dá para mexer (a Prévia, ou o ar quando ele é a própria prévia). */
+	if (preview) {
+		drawSafeAreas(base_w, base_h);
+	}
 	if (shown && shown == editing) {
 		drawSelection(shown, scale);
 	}
@@ -824,6 +871,7 @@ void drawHorizontal(void *, uint32_t cx, uint32_t cy)
 		gs_set_viewport(((int)cx - width) / 2, ((int)cy - height) / 2, width, height);
 		gs_ortho(0.0f, base_w, 0.0f, base_h, -100.0f, 100.0f);
 		obs_source_video_render(scene);
+		drawSafeAreas(base_w, base_h);
 		drawSelection(scene, scale, true, base_w, base_h);
 		gs_viewport_pop();
 		gs_projection_pop();
@@ -2227,6 +2275,10 @@ QWidget *pl_horizontal_preview_create(QWidget *parent)
 
 void pl_horizontal_preview_sync(QWidget *view)
 {
+	if (config_t *user = obs_frontend_get_user_config()) {
+		showSafeAreas = config_get_bool(user, "BasicWindow", "ShowSafeAreas");
+		showSpacing = config_get_bool(user, "BasicWindow", "SpacingHelpersEnabled");
+	}
 	if (auto *display = dynamic_cast<VerticalDisplay *>(view)) {
 		display->syncSize();
 	}
