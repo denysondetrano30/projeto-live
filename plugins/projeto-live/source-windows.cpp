@@ -1186,14 +1186,16 @@ const QuickFilter quickFilters[] = {
 	{"compressor_filter", "SourceWin.FilterCompressor", true},
 };
 
-/* Filtros que são nossos por dentro (modo Cor, Look) não aparecem na lista. */
+/* Filtros que são nossos por dentro (modo Cor, Look) não aparecem na lista.
+ * (Não dá para usar obs_obj_is_private: o programa marca TODO filtro como privado.) */
 bool isOurInternal(obs_source_t *filter)
 {
-	if (obs_obj_is_private(filter)) {
+	const char *id = obs_source_get_unversioned_id(filter);
+	if (id && strcmp(id, COLOR_FILTER_ID) == 0) {
 		return true;
 	}
-	const char *id = obs_source_get_unversioned_id(filter);
-	return id && strcmp(id, COLOR_FILTER_ID) == 0;
+	const char *name = obs_source_get_name(filter);
+	return name && (strcmp(name, "somun look") == 0 || strcmp(name, "somun cor look") == 0);
 }
 
 std::vector<obs_source_t *> allFilters(obs_source_t *source)
