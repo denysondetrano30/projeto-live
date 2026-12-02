@@ -180,6 +180,19 @@ public:
 			[this](bool on) { key->setEchoMode(on ? QLineEdit::Normal : QLineEdit::Password); });
 
 		form->addRow(moduleText("Stream.Platform"), platform);
+		/* "Outro": a lista de serviços conhecidos (a mesma da transmissão antiga) preenche o servidor. */
+		serviceList = new QComboBox(this);
+		serviceList->addItem(moduleText("Stream.ServiceNone"), QString());
+		serverList = new QComboBox(this);
+		form->addRow(moduleText("Stream.Service"), serviceList);
+		form->addRow(moduleText("Stream.ServiceServer"), serverList);
+		connect(serviceList, &QComboBox::currentIndexChanged, this, [this](int) { serviceChosen(); });
+		connect(serverList, &QComboBox::currentIndexChanged, this, [this](int) {
+			QString url = serverList->currentData().toString();
+			if (!url.isEmpty()) {
+				server->setText(url);
+			}
+		});
 		form->addRow(moduleText("Stream.Format"), format);
 		form->addRow(moduleText("Stream.Name"), name);
 		form->addRow(moduleText("Stream.Server"), server);
@@ -193,6 +206,7 @@ public:
 		form->addRow(QString(), showKey);
 		form->addRow(QString(), keyFixed);
 		layout->addLayout(form);
+		formLayout = form;
 
 		/* A explicação de onde achar a chave fica na dica do mouse, no campo da chave. */
 		help = new QLabel(this);
@@ -215,11 +229,13 @@ public:
 			applyPlatformDefaults(QString());
 		}
 		updateHelp();
+		showServiceRows();
 
 		connect(platform, &QComboBox::currentIndexChanged, this, [this](int) {
 			applyPlatformDefaults(lastPlatform);
 			lastPlatform = platform->currentData().toString();
 			updateHelp();
+			showServiceRows();
 		});
 	}
 
@@ -266,6 +282,82 @@ private:
 		}
 	}
 
+	/* As linhas de serviço só aparecem no "Outro"; a lista é lida na primeira vez. */
+	void showServiceRows()
+	{
+		bool custom = platform->currentData().toString() == QStringLiteral("custom");
+		if (custom && serviceList->count() == 1) {
+			fillServices();
+		}
+		formLayout->setRowVisible(serviceList, custom);
+		formLayout->setRowVisible(serverList, custom && serverList->count() > 0);
+	}
+
+	void fillServices()
+	{
+		obs_properties_t *props = obs_get_service_properties("rtmp_common");
+		if (!props) {
+			return;
+		}
+		obs_data_t *settings = obs_data_create();
+		obs_data_set_bool(settings, "show_all", true);
+		if (obs_property_t *all = obs_properties_get(props, "show_all")) {
+			obs_property_modified(all, settings);
+		}
+		QSignalBlocker block(serviceList);
+		obs_property_t *list = obs_properties_get(props, "service");
+		for (size_t i = 0; list && i < obs_property_list_item_count(list); i++) {
+			const char *value = obs_property_list_item_string(list, i);
+			if (value && *value && !obs_property_list_item_disabled(list, i)) {
+				serviceList->addItem(QString::fromUtf8(obs_property_list_item_name(list, i)),
+						     QString::fromUtf8(value));
+			}
+		}
+		obs_data_release(settings);
+		obs_properties_destroy(props);
+	}
+
+	/* Escolheu um serviço: lista os servidores dele (só os rtmp/rtmps, que a nossa transmissão usa). */
+	void serviceChosen()
+	{
+		QSignalBlocker block(serverList);
+		serverList->clear();
+		QString chosen = serviceList->currentData().toString();
+		if (!chosen.isEmpty()) {
+			obs_properties_t *props = obs_get_service_properties("rtmp_common");
+			obs_data_t *settings = obs_data_create();
+			QByteArray serviceName = chosen.toUtf8();
+			obs_data_set_bool(settings, "show_all", true);
+			obs_data_set_string(settings, "service", serviceName.constData());
+			obs_property_t *serviceProp = props ? obs_properties_get(props, "service") : nullptr;
+			if (serviceProp) {
+				obs_property_modified(serviceProp, settings);
+			}
+			obs_property_t *servers = props ? obs_properties_get(props, "server") : nullptr;
+			for (size_t i = 0; servers && i < obs_property_list_item_count(servers); i++) {
+				QString url = QString::fromUtf8(obs_property_list_item_string(servers, i));
+				if (url.startsWith(QStringLiteral("rtmp://")) || url.startsWith(QStringLiteral("rtmps://"))) {
+					serverList->addItem(QString::fromUtf8(obs_property_list_item_name(servers, i)), url);
+				}
+			}
+			obs_data_release(settings);
+			if (props) {
+				obs_properties_destroy(props);
+			}
+			if (serverList->count() == 0) {
+				QMessageBox::information(this, windowTitle(), moduleText("Stream.ServiceNoRtmp"));
+			} else {
+				QString lastName = serviceList->property("lastName").toString();
+				if (name->text().trimmed().isEmpty() || name->text() == lastName) {
+					name->setText(serviceList->currentText());
+				}
+				serviceList->setProperty("lastName", serviceList->currentText());
+				server->setText(serverList->currentData().toString());
+			}
+		}
+		showServiceRows();
+	}
+
 	void updateHelp()
 	{
 		QByteArray id = platform->currentData().toString().toUtf8();
@@ -302,6 +394,9 @@ private:
 	bool keyFixedTouched = false;
 	QLabel *help = nullptr;
 	QString lastPlatform;
+	QComboBox *serviceList = nullptr;
+	QComboBox *serverList = nullptr;
+	QFormLayout *formLayout = nullptr;
 };
 
 /* ------------------------------------------------------------------------- */
@@ -705,7 +800,6 @@ void writeOut(const OutSettings &out)
 		track = track < 1 || track > 6 ? 1 : track;
 		config_set_int(profile, "AdvOut", QStringLiteral("Track%1Bitrate").arg(track).toUtf8().constData(), out.audio);
 
-		config_set_string(profile, "AdvOut", "RecType", "Standard");
 		if (out.recQuality == 0) {
 			config_set_string(profile, "AdvOut", "RecEncoder", "none");
 		} else {
@@ -927,6 +1021,10 @@ public:
 		 * antes do writeOut, que grava o perfil e refaz as saídas. */
 		for (auto &save : extraSaves) {
 			save();
+		}
+		/* Tamanho só da gravação e gravação personalizada só existem no modo completo da saída. */
+		if (((rescaleOn && rescaleOn->isChecked()) || (customOn && customOn->isChecked())) && !outAdvanced()) {
+			switchToAdvanced();
 		}
 		out.kbps = bitrate->value();
 		out.encoderId = encoder->currentData().toString();
@@ -1180,6 +1278,287 @@ private:
 			extraInt(form, box, "AdvOut", "RecSplitFileSize", "Out.SplitMegs", 20, 8192000,
 				 QStringLiteral(" MB"), 2048);
 		}
+
+		addRescale(form, box);
+		addTrackNames(form, box);
+		addCustomRecording(form, box);
+	}
+
+	/* Do modo simples para o completo: leva junto o que a pessoa já tinha escolhido na gravação. */
+	static void switchToAdvanced()
+	{
+		config_t *p = obs_frontend_get_profile_config();
+		if (!p) {
+			return;
+		}
+		const char *pairs[][2] = {{"RecRB", "RecRB"},
+					  {"RecRBTime", "RecRBTime"},
+					  {"RecRBSize", "RecRBSize"},
+					  {"FileNameWithoutSpace", "RecFileNameWithoutSpace"},
+					  {"RecTracks", "RecTracks"}};
+		for (const auto &pair : pairs) {
+			const char *value = config_get_string(p, "SimpleOutput", pair[0]);
+			if (value && *value) {
+				config_set_string(p, "AdvOut", pair[1], value);
+			}
+		}
+		config_set_string(p, "Output", "Mode", "Advanced");
+	}
+
+	/* Lista que aceita digitar: grava o valor do item escolhido ou o texto digitado. */
+	QComboBox *extraEditable(QFormLayout *form, QWidget *parent, const char *section, const char *key,
+				 const char *title, const std::vector<std::pair<QString, QString>> &items,
+				 const QString &fallback = QString())
+	{
+		config_t *p = obs_frontend_get_profile_config();
+		const char *raw = p ? config_get_string(p, section, key) : nullptr;
+		QString start = raw && *raw ? QString::fromUtf8(raw) : fallback;
+		auto *combo = new QComboBox(parent);
+		combo->setEditable(true);
+		for (const auto &item : items) {
+			combo->addItem(item.first, item.second);
+		}
+		int at = combo->findData(start);
+		if (at >= 0) {
+			combo->setCurrentIndex(at);
+		} else {
+			combo->setCurrentText(start);
+		}
+		form->addRow(moduleText(title), combo);
+		connect(combo, &QComboBox::currentTextChanged, this, [this](const QString &) { changed(); });
+		extraSaves.push_back([combo, section, key]() {
+			int index = combo->currentIndex();
+			QString value = index >= 0 && combo->itemText(index) == combo->currentText()
+						? combo->itemData(index).toString()
+						: combo->currentText().trimmed();
+			if (config_t *c = obs_frontend_get_profile_config()) {
+				config_set_string(c, section, key, value.toUtf8().constData());
+			}
+		});
+		return combo;
+	}
+
+	/* Seis caixinhas, uma por faixa de som (um bit por faixa). */
+	void extraTrackBits(QFormLayout *form, QWidget *parent, const char *section, const char *key, const char *title)
+	{
+		config_t *p = obs_frontend_get_profile_config();
+		int bits = p ? (int)config_get_int(p, section, key) : 1;
+		auto *row = new QHBoxLayout();
+		std::vector<QCheckBox *> boxes;
+		for (int i = 0; i < 6; i++) {
+			auto *t = new QCheckBox(QString::number(i + 1), parent);
+			t->setChecked((bits & (1 << i)) != 0);
+			t->setStyleSheet(QStringLiteral("QCheckBox { color: #F2F2F2; }"));
+			connect(t, &QCheckBox::toggled, this, [this](bool) { changed(); });
+			row->addWidget(t);
+			boxes.push_back(t);
+		}
+		row->addStretch(1);
+		form->addRow(moduleText(title), row);
+		extraSaves.push_back([boxes, section, key]() {
+			int value = 0;
+			for (size_t i = 0; i < boxes.size(); i++) {
+				if (boxes[i]->isChecked()) {
+					value |= 1 << i;
+				}
+			}
+			if (config_t *c = obs_frontend_get_profile_config()) {
+				config_set_int(c, section, key, value ? value : 1);
+			}
+		});
+	}
+
+	static std::vector<std::pair<QString, QString>> sizeItems()
+	{
+		std::vector<std::pair<QString, QString>> items;
+		for (const char *size : {"1920x1080", "1600x900", "1280x720", "960x540", "854x480", "640x360"}) {
+			items.emplace_back(QString::fromUtf8(size), QString::fromUtf8(size));
+		}
+		return items;
+	}
+
+	/* Gravar num tamanho diferente da imagem (ex.: transmitir em 1080p e gravar em 720p). */
+	void addRescale(QFormLayout *form, QWidget *parent)
+	{
+		extraTitle(form, parent, "Out.RescaleTitle");
+		int filter = profileInt("AdvOut", "RecRescaleFilter", OBS_SCALE_DISABLE);
+		rescaleOn = new QCheckBox(moduleText("Out.Rescale"), parent);
+		rescaleOn->setChecked(outAdvanced() && filter != OBS_SCALE_DISABLE);
+		rescaleOn->setStyleSheet(QStringLiteral("QCheckBox { color: #F2F2F2; }"));
+		form->addRow(QString(), rescaleOn);
+		connect(rescaleOn, &QCheckBox::toggled, this, [this](bool) { changed(); });
+		QCheckBox *on = rescaleOn;
+		extraSaves.push_back([on, filter]() {
+			if (config_t *c = obs_frontend_get_profile_config()) {
+				int value = on->isChecked() ? (filter != OBS_SCALE_DISABLE ? filter : (int)OBS_SCALE_BICUBIC)
+							    : (int)OBS_SCALE_DISABLE;
+				config_set_int(c, "AdvOut", "RecRescaleFilter", value);
+			}
+		});
+		extraEditable(form, parent, "AdvOut", "RecRescaleRes", "Out.RescaleSize", sizeItems(),
+			      QStringLiteral("1280x720"));
+		extraHint(form, parent, "Out.RescaleHint");
+	}
+
+	/* Os nomes das faixas de som (aparecem nos programas de edição). */
+	void addTrackNames(QFormLayout *form, QWidget *parent)
+	{
+		extraTitle(form, parent, "Out.TrackNamesTitle");
+		static const char *keys[6] = {"Track1Name", "Track2Name", "Track3Name",
+					      "Track4Name", "Track5Name", "Track6Name"};
+		static const char *titles[6] = {"Out.Track1", "Out.Track2", "Out.Track3",
+						"Out.Track4", "Out.Track5", "Out.Track6"};
+		for (int i = 0; i < 6; i++) {
+			extraText(form, parent, "AdvOut", keys[i], titles[i]);
+		}
+		extraHint(form, parent, "Out.TrackNamesHint");
+	}
+
+	/* Gravação personalizada (FFmpeg): outro formato, outro codificador ou mandar para um endereço. */
+	void addCustomRecording(QFormLayout *form, QWidget *parent)
+	{
+		extraTitle(form, parent, "Out.FFTitle");
+		config_t *p = obs_frontend_get_profile_config();
+		const char *type = p ? config_get_string(p, "AdvOut", "RecType") : nullptr;
+		customOn = new QCheckBox(moduleText("Out.FFOn"), parent);
+		customOn->setChecked(outAdvanced() && type && strcmp(type, "FFmpeg") == 0);
+		customOn->setStyleSheet(QStringLiteral("QCheckBox { color: #F2F2F2; }"));
+		form->addRow(QString(), customOn);
+		extraHint(form, parent, "Out.FFHint");
+		QCheckBox *on = customOn;
+		extraSaves.push_back([on]() {
+			if (config_t *c = obs_frontend_get_profile_config()) {
+				config_set_string(c, "AdvOut", "RecType", on->isChecked() ? "FFmpeg" : "Standard");
+			}
+		});
+
+		auto *ff = new QWidget(parent);
+		auto *ffForm = new QFormLayout(ff);
+		ffForm->setContentsMargins(0, 0, 0, 0);
+		form->addRow(ff);
+		ff->setVisible(customOn->isChecked());
+		connect(customOn, &QCheckBox::toggled, this, [this, ff](bool open) {
+			ff->setVisible(open);
+			changed();
+		});
+
+		/* Para onde: arquivo numa pasta ou um endereço de rede. */
+		auto *target = new QComboBox(ff);
+		target->addItem(moduleText("Out.FFToFile"), true);
+		target->addItem(moduleText("Out.FFToUrl"), false);
+		target->setCurrentIndex(profileBool("AdvOut", "FFOutputToFile", true) ? 0 : 1);
+		ffForm->addRow(moduleText("Out.FFTarget"), target);
+		connect(target, &QComboBox::currentIndexChanged, this, [this](int) { changed(); });
+		extraSaves.push_back([target]() {
+			if (config_t *c = obs_frontend_get_profile_config()) {
+				config_set_bool(c, "AdvOut", "FFOutputToFile", target->currentData().toBool());
+			}
+		});
+
+		const char *rawPath = p ? config_get_string(p, "AdvOut", "FFFilePath") : nullptr;
+		QString startPath = rawPath && *rawPath ? QString::fromUtf8(rawPath) : out.recPath;
+		auto *pathEdit = new QLineEdit(QDir::toNativeSeparators(startPath), ff);
+		pathEdit->setReadOnly(true);
+		auto *pick = new QPushButton(moduleText("Out.Change"), ff);
+		auto *pathRow = new QHBoxLayout();
+		pathRow->addWidget(pathEdit, 1);
+		pathRow->addWidget(pick);
+		ffForm->addRow(moduleText("Out.Folder"), pathRow);
+		connect(pick, &QPushButton::clicked, this, [this, pathEdit]() {
+			QString dir = QFileDialog::getExistingDirectory(this, moduleText("Out.Folder"),
+								      QDir::fromNativeSeparators(pathEdit->text()));
+			if (!dir.isEmpty()) {
+				pathEdit->setText(QDir::toNativeSeparators(dir));
+				changed();
+			}
+		});
+		extraSaves.push_back([pathEdit]() {
+			if (config_t *c = obs_frontend_get_profile_config()) {
+				QString dir = QDir::fromNativeSeparators(pathEdit->text());
+				config_set_string(c, "AdvOut", "FFFilePath", dir.toUtf8().constData());
+			}
+		});
+		QLineEdit *url = extraText(ffForm, ff, "AdvOut", "FFURL", "Out.FFUrl");
+		url->setPlaceholderText(QStringLiteral("udp://… / srt://… / rtmp://…"));
+		auto showTarget = [target, pathEdit, pick, url]() {
+			bool file = target->currentData().toBool();
+			pathEdit->setEnabled(file);
+			pick->setEnabled(file);
+			url->setEnabled(!file);
+		};
+		connect(target, &QComboBox::currentIndexChanged, this, [showTarget](int) { showTarget(); });
+		showTarget();
+
+		/* Formato do arquivo (nome no FFmpeg, tipo e extensão). */
+		struct Format {
+			const char *label, *name, *mime, *ext;
+		};
+		static const Format formats[] = {{"MP4", "mp4", "video/mp4", "mp4"},
+						 {"MKV (Matroska)", "matroska", "video/x-matroska", "mkv"},
+						 {"MOV (QuickTime)", "mov", "video/quicktime", "mov"},
+						 {"FLV", "flv", "video/x-flv", "flv"},
+						 {"MPEG-TS", "mpegts", "video/MP2T", "ts"},
+						 {"WebM", "webm", "video/webm", "webm"},
+						 {"AVI", "avi", "video/x-msvideo", "avi"},
+						 {"MP3 (só som)", "mp3", "audio/mpeg", "mp3"},
+						 {"WAV (só som)", "wav", "audio/x-wav", "wav"}};
+		auto *formatBox = new QComboBox(ff);
+		const char *nowFormat = p ? config_get_string(p, "AdvOut", "FFFormat") : nullptr;
+		int formatAt = 0;
+		for (int i = 0; i < (int)(sizeof(formats) / sizeof(formats[0])); i++) {
+			formatBox->addItem(QString::fromUtf8(formats[i].label), i);
+			if (nowFormat && strcmp(nowFormat, formats[i].name) == 0) {
+				formatAt = i;
+			}
+		}
+		formatBox->setCurrentIndex(formatAt);
+		ffForm->addRow(moduleText("Out.Format"), formatBox);
+		connect(formatBox, &QComboBox::currentIndexChanged, this, [this](int) { changed(); });
+		extraSaves.push_back([formatBox]() {
+			const Format &chosen = formats[std::clamp(formatBox->currentData().toInt(), 0,
+								  (int)(sizeof(formats) / sizeof(formats[0])) - 1)];
+			if (config_t *c = obs_frontend_get_profile_config()) {
+				config_set_string(c, "AdvOut", "FFFormat", chosen.name);
+				config_set_string(c, "AdvOut", "FFFormatMimeType", chosen.mime);
+				config_set_string(c, "AdvOut", "FFExtension", chosen.ext);
+			}
+		});
+		extraText(ffForm, ff, "AdvOut", "FFMCustom", "Out.FFMuxer");
+
+		/* Imagem. */
+		extraTitle(ffForm, ff, "Out.FFVideoTitle");
+		extraEditable(ffForm, ff, "AdvOut", "FFVEncoder", "Out.FFEncoder",
+			      {{moduleText("Out.FFDefault"), QString()},
+			       {QStringLiteral("H.264 (libx264)"), QStringLiteral("libx264")},
+			       {QStringLiteral("H.264 NVIDIA (h264_nvenc)"), QStringLiteral("h264_nvenc")},
+			       {QStringLiteral("H.264 Intel (h264_qsv)"), QStringLiteral("h264_qsv")},
+			       {QStringLiteral("H.264 AMD (h264_amf)"), QStringLiteral("h264_amf")},
+			       {QStringLiteral("HEVC NVIDIA (hevc_nvenc)"), QStringLiteral("hevc_nvenc")},
+			       {QStringLiteral("VP9 (libvpx-vp9)"), QStringLiteral("libvpx-vp9")},
+			       {QStringLiteral("AV1 (libsvtav1)"), QStringLiteral("libsvtav1")},
+			       {QStringLiteral("ProRes (prores_ks)"), QStringLiteral("prores_ks")},
+			       {QStringLiteral("MPEG-4 (mpeg4)"), QStringLiteral("mpeg4")}});
+		extraInt(ffForm, ff, "AdvOut", "FFVBitrate", "Out.FFVBitrate", 0, 1000000, QStringLiteral(" kb/s"), 6000);
+		extraInt(ffForm, ff, "AdvOut", "FFVGOPSize", "Out.FFGop", 0, 1000000, QString(), 250);
+		extraText(ffForm, ff, "AdvOut", "FFVCustom", "Out.FFVCustom");
+		extraBool(ffForm, ff, "AdvOut", "FFRescale", "Out.FFRescale");
+		extraEditable(ffForm, ff, "AdvOut", "FFRescaleRes", "Out.RescaleSize", sizeItems(),
+			      QStringLiteral("1280x720"));
+		extraBool(ffForm, ff, "AdvOut", "FFIgnoreCompat", "Out.FFIgnoreCompat");
+
+		/* Som. */
+		extraTitle(ffForm, ff, "Out.FFAudioTitle");
+		extraEditable(ffForm, ff, "AdvOut", "FFAEncoder", "Out.FFEncoder",
+			      {{moduleText("Out.FFDefault"), QString()},
+			       {QStringLiteral("AAC (aac)"), QStringLiteral("aac")},
+			       {QStringLiteral("Opus (libopus)"), QStringLiteral("libopus")},
+			       {QStringLiteral("MP3 (libmp3lame)"), QStringLiteral("libmp3lame")},
+			       {QStringLiteral("FLAC (flac)"), QStringLiteral("flac")},
+			       {QStringLiteral("WAV 16 bits (pcm_s16le)"), QStringLiteral("pcm_s16le")}});
+		extraInt(ffForm, ff, "AdvOut", "FFABitrate", "Out.FFABitrate", 0, 10000, QStringLiteral(" kb/s"), 160);
+		extraTrackBits(ffForm, ff, "AdvOut", "FFAudioMixes", "Out.Tracks");
+		extraText(ffForm, ff, "AdvOut", "FFACustom", "Out.FFACustom");
+		extraBool(ffForm, ff, "AdvOut", "FFFileNameWithoutSpace", "Out.NoSpace");
 	}
 
 	/* Um pedaço da escolha (Leve | Boa | Alta): o marcado fica branco com letra preta. */
@@ -1258,6 +1637,8 @@ private:
 	QLineEdit *path = nullptr;
 	QComboBox *format = nullptr;
 	QCheckBox *vertical = nullptr;
+	QCheckBox *rescaleOn = nullptr;
+	QCheckBox *customOn = nullptr;
 };
 
 /*

@@ -52,6 +52,7 @@
 #include <QStackedWidget>
 #include <QDoubleSpinBox>
 #include <QLineEdit>
+#include <QStringList>
 #include <QSpinBox>
 #include <QStandardPaths>
 #include <QToolButton>
@@ -749,7 +750,9 @@ private:
 	QComboBox *outSize = nullptr;
 	QComboBox *fpsCommon = nullptr;
 	QString startOutSize;
-	QString startFps; /* vazio = o perfil usa outro jeito de quadros (inteiro ou fração) */
+	QString startFps; /* "custom" = número inteiro ou fração, escrito em fpsCustom */
+	QLineEdit *fpsCustom = nullptr;
+	QString startFpsText;
 
 	/* Som */
 	QComboBox *desktop = nullptr;
@@ -1002,16 +1005,36 @@ private:
 			fpsCommon->addItem(QString(name).replace(QStringLiteral(" NTSC"), QString()).replace(QStringLiteral(" PAL"), QString()),
 					   name);
 		}
-		bool commonType = profile && config_get_uint(profile, "Video", "FPSType") == 0;
-		startFps = commonType ? QString::fromUtf8(config_get_string(profile, "Video", "FPSCommon")) : QString();
+		/* "Outro valor": um número inteiro (50) ou uma fração (30000/1001), como na janela antiga. */
+		fpsCommon->addItem(msg("Settings.FpsCustom"), QStringLiteral("custom"));
+		uint64_t fpsType = profile ? config_get_uint(profile, "Video", "FPSType") : 0;
+		startFps = fpsType == 0 && profile ? QString::fromUtf8(config_get_string(profile, "Video", "FPSCommon")) : QString();
 		if (startFps.isEmpty() || fpsCommon->findData(startFps) < 0) {
-			double fps = ovi.fps_den ? (double)ovi.fps_num / (double)ovi.fps_den : 0.0;
-			fpsCommon->addItem(msg("Settings.FpsNow").arg(QString::number(fps, 'f', 2)), QString());
-			startFps = QString();
+			startFps = QStringLiteral("custom");
+			if (fpsType == 1 && profile) {
+				startFpsText = QString::number(config_get_uint(profile, "Video", "FPSInt"));
+			} else if (fpsType == 2 && profile) {
+				startFpsText = QStringLiteral("%1/%2")
+						       .arg(config_get_uint(profile, "Video", "FPSNum"))
+						       .arg(config_get_uint(profile, "Video", "FPSDen"));
+			} else if (ovi.fps_den == 1) {
+				startFpsText = QString::number(ovi.fps_num);
+			} else {
+				startFpsText = QStringLiteral("%1/%2").arg(ovi.fps_num).arg(ovi.fps_den);
+			}
 		}
 		fpsCommon->setCurrentIndex(std::max(0, fpsCommon->findData(startFps)));
 		fpsCommon->setMaximumWidth(220);
 		more->addWidget(fpsCommon);
+		fpsCustom = new QLineEdit(startFpsText, page);
+		fpsCustom->setPlaceholderText(msg("Settings.FpsCustomHint"));
+		fpsCustom->setToolTip(msg("Settings.FpsCustomHint"));
+		fpsCustom->setMaximumWidth(220);
+		fpsCustom->setVisible(startFps == QStringLiteral("custom"));
+		more->addWidget(fpsCustom);
+		connect(fpsCommon, &QComboBox::currentIndexChanged, this, [this](int) {
+			fpsCustom->setVisible(fpsCommon->currentData().toString() == QStringLiteral("custom"));
+		});
 
 		/* Os botões de cima e as listas de "Mais opções" andam juntos. */
 		auto syncTop = [this]() {
@@ -1472,7 +1495,23 @@ private:
 			return false;
 		}
 		QString wantFps = fpsCommon->currentData().toString();
-		bool fpsChanged = wantFps != startFps && !wantFps.isEmpty();
+		QString wantFpsText = fpsCustom->text().trimmed();
+		bool fpsCustomOn = wantFps == QStringLiteral("custom");
+		bool fpsChanged = wantFps != startFps || (fpsCustomOn && wantFpsText != startFpsText);
+		uint32_t fpsNum = 0, fpsDen = 1;
+		if (fpsChanged && fpsCustomOn) {
+			QStringList piece = wantFpsText.split('/');
+			bool okNum = false, okDen = true;
+			fpsNum = piece.value(0).trimmed().toUInt(&okNum);
+			if (piece.size() == 2) {
+				fpsDen = piece.value(1).trimmed().toUInt(&okDen);
+			}
+			if (piece.size() > 2 || !okNum || !okDen || !fpsNum || !fpsDen || fpsNum / fpsDen > 1000) {
+				parts->setCurrentRow(0);
+				QMessageBox::information(this, msg("Settings.Title"), msg("Settings.BadFps"));
+				return false;
+			}
+		}
 
 		int effects = 0;
 		for (const Option &o : options) {
@@ -1492,9 +1531,16 @@ private:
 			config_set_uint(profile, "Video", "OutputCX", cx);
 			config_set_uint(profile, "Video", "OutputCY", cy);
 		}
-		if (profile && fpsChanged) {
+		if (profile && fpsChanged && !fpsCustomOn) {
 			config_set_uint(profile, "Video", "FPSType", 0);
 			config_set_string(profile, "Video", "FPSCommon", wantFps.toUtf8().constData());
+		} else if (profile && fpsChanged && fpsDen == 1 && !wantFpsText.contains('/')) {
+			config_set_uint(profile, "Video", "FPSType", 1);
+			config_set_uint(profile, "Video", "FPSInt", fpsNum);
+		} else if (profile && fpsChanged) {
+			config_set_uint(profile, "Video", "FPSType", 2);
+			config_set_uint(profile, "Video", "FPSNum", fpsNum);
+			config_set_uint(profile, "Video", "FPSDen", fpsDen);
 		}
 
 		/* Tudo de "Mais opções" (e o resto ligado a um lugar das configurações). */
