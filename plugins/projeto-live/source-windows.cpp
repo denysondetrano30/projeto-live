@@ -474,6 +474,9 @@ private:
 		int decimals = step >= 1.0 ? 0 : step >= 0.1 ? 1 : step >= 0.01 ? 2 : 3;
 		if (obs_property_float_type(p) == OBS_NUMBER_SLIDER) {
 			int steps = (int)std::min(10000.0, (maximum - minimum) / step + 0.5);
+			if (steps >= 10000) {
+				step = (maximum - minimum) / steps; /* passo fininho demais: a barra usa 10000 pontos */
+			}
 			auto *wrap = new QWidget();
 			auto *h = new QHBoxLayout(wrap);
 			h->setContentsMargins(0, 0, 0, 0);
@@ -1591,12 +1594,11 @@ private:
 			if (any) {
 				menu.addSeparator();
 			}
-			QMenu *more = menu.addMenu(msg("SourceWin.MoreFilters"));
-			more->setStyleSheet(menu.styleSheet());
+			/* (02/12, pedido dela) a lista toda no mesmo menu: os principais em cima, o resto embaixo. */
 			for (auto &o : others) {
 				std::string oid = o.second;
 				QString label = o.first;
-				more->addAction(label, this, [this, oid, label]() { addFilter(oid.c_str(), label); });
+				menu.addAction(label, this, [this, oid, label]() { addFilter(oid.c_str(), label); });
 			}
 		}
 		menu.exec(anchor->mapToGlobal(QPoint(0, anchor->height())));
