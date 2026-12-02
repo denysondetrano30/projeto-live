@@ -28,6 +28,7 @@
 #include "deck.h"
 #include "stream-deck.h"
 #include "settings-window.h"
+#include "source-windows.h"
 #include "stream-dock.h"
 #include "vertical-dock.h"
 #include "vertical-pan.h"
@@ -80,12 +81,14 @@ bool obs_module_load(void)
 	pl_deck_load();
 	pl_stream_deck_load();
 	pl_settings_window_load();
+	pl_source_windows_load();
 	return true;
 }
 
 void obs_module_unload(void)
 {
 	pl_updater_unload();
+	pl_source_windows_unload();
 	pl_settings_window_unload();
 	pl_stream_deck_unload();
 	pl_deck_unload();

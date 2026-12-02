@@ -99,6 +99,8 @@ target_sources(
     stream-deck.h
     settings-window.cpp
     settings-window.h
+    source-windows.cpp
+    source-windows.h
     relatar.cpp
     relatar.h
     updater.cpp

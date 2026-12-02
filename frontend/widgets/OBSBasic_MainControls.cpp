@@ -83,8 +83,27 @@ void OBSBasic::CreateInteractionWindow(obs_source_t *source)
 	interaction->setAttribute(Qt::WA_DeleteOnClose, true);
 }
 
+/* somun live (01/12): as janelas de Propriedades e Filtros são as nossas (plugin projeto-live). A antiga
+ * só abre se a nossa não quiser (tipo fora da lista, transição) ou pelo "Ajustes avançados". */
+static bool SomunAbreJanela(const char *proc, obs_source_t *source)
+{
+	if (!source) {
+		return false;
+	}
+	calldata_t cd;
+	calldata_init(&cd);
+	calldata_set_ptr(&cd, "source", source);
+	bool handled = proc_handler_call(obs_get_proc_handler(), proc, &cd) && calldata_bool(&cd, "handled");
+	calldata_free(&cd);
+	return handled;
+}
+
 void OBSBasic::CreatePropertiesWindow(obs_source_t *source)
 {
+	if (SomunAbreJanela("somun_open_properties", source)) {
+		return;
+	}
+
 	bool closed = true;
 	if (properties) {
 		closed = properties->close();
@@ -101,6 +120,10 @@ void OBSBasic::CreatePropertiesWindow(obs_source_t *source)
 
 void OBSBasic::CreateFiltersWindow(obs_source_t *source)
 {
+	if (SomunAbreJanela("somun_open_filters", source)) {
+		return;
+	}
+
 	bool closed = true;
 	if (filters) {
 		closed = filters->close();
