@@ -54,6 +54,7 @@
 #include "somun-style.h"
 #include "studio-window.h"
 #include "somun-central.h"
+#include "somun-som.h"
 
 namespace {
 
@@ -80,7 +81,10 @@ double dbToDeflection(double db)
 std::vector<obs_source_t *> soundSources()
 {
 	std::vector<obs_source_t *> list;
-	for (int channel = 1; channel <= 6; channel++) {
+	for (int channel = 1; channel <= PL_SOM_ULTIMO_CANAL; channel++) {
+		if (!pl_som_canal_global(channel)) {
+			continue;
+		}
 		obs_source_t *source = obs_get_output_source(channel);
 		if (!source) {
 			continue;

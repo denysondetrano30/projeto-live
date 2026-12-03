@@ -27,4 +27,7 @@ QWidget *pl_audio_dock_create(QWidget *parent);
 
 /* O Som da mesa do somun live: faders em pé, medidor colado, fone e "ouvir tudo" no cabeçalho. */
 QWidget *pl_audio_mixer_create(QWidget *parent);
+
+/* 03/12: os canais da janela Som (em pé, com de onde vem, Mudo e Ouvir à vista e trocar o nome) */
+QWidget *pl_audio_janela_create(QWidget *parent);
 #endif

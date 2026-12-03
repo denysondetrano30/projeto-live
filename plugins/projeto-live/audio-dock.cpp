@@ -51,6 +51,8 @@
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QWidget>
+#include <QInputDialog>
+#include <QLineEdit>
 
 #include <atomic>
 #include <algorithm>
@@ -62,6 +64,8 @@
 #include "somun-style.h"
 #include "scene-audio.h"
 #include "somun-central.h"
+#include "somun-som.h"
+#include "janela-som.h"
 
 namespace {
 
@@ -141,9 +145,13 @@ private:
 
 class Card : public QFrame {
 public:
-	explicit Card(QWidget *parent, bool upright = false) : QFrame(parent), upright(upright)
+	explicit Card(QWidget *parent, bool upright = false, bool janela = false)
+		: QFrame(parent),
+		  upright(upright || janela),
+		  janela(janela)
 	{
-		if (upright) {
+		upright = this->upright; /* o parâmetro tem o mesmo nome do campo */
+		if (this->upright) {
 			buildUpright();
 			return;
 		}
@@ -313,6 +321,27 @@ public:
 		phone = new QPushButton(this);
 		phone->setCheckable(true);
 		phone->hide();
+
+		/* 03/12, janela Som: de onde vem o som, Mudo e Ouvir à vista; dois cliques no nome trocam o nome. */
+		if (janela) {
+			name->setCursor(Qt::IBeamCursor);
+			name->setToolTip(QString::fromUtf8(obs_module_text("Som.RenameHint")));
+			origem = new QLabel(this);
+			origem->setAlignment(Qt::AlignCenter);
+			origem->setStyleSheet(QString("color: %1; font-size: 11px;").arg(SOMUN_GRAY));
+			outer->addWidget(origem);
+			mute->setText(QString::fromUtf8(obs_module_text("Audio.Mute")));
+			phone->setText(QString::fromUtf8(obs_module_text("Audio.Listen")));
+			mute->setFixedHeight(24);
+			phone->setFixedHeight(24);
+			mute->show();
+			phone->show();
+			outer->addWidget(mute);
+			outer->addWidget(phone);
+			connect(mute, &QPushButton::clicked, this,
+				[this](bool on) { pl_central_mudo(uuid().c_str(), on, PL_ORIGEM_TELA); });
+			connect(phone, &QPushButton::clicked, this, [this](bool on) { setListening(on); });
+		}
 		tag = new QLabel(this);
 		tag->hide();
 		scenePlay = new QCheckBox(this);
@@ -321,6 +350,27 @@ public:
 		setContextMenuPolicy(Qt::CustomContextMenu);
 		connect(this, &QWidget::customContextMenuRequested, this,
 			[this](const QPoint &pos) { uprightMenu(pos); });
+	}
+
+	/* 03/12, janela Som: trocar o nome do canal (ex.: "UMC · 1" vira "Pastor") */
+	void renomear()
+	{
+		obs_source_t *target = obs_weak_source_get_source(source);
+		if (!target) {
+			return;
+		}
+		bool ok = false;
+		QString novo = QInputDialog::getText(this, QString::fromUtf8(obs_module_text("Som.RenameTitle")),
+						     QString::fromUtf8(obs_module_text("Som.RenameLabel")),
+						     QLineEdit::Normal, QString::fromUtf8(obs_source_get_name(target)),
+						     &ok)
+				       .trimmed();
+		if (ok && !novo.isEmpty()) {
+			obs_source_set_name(target, novo.toUtf8().constData());
+			name->setText(novo);
+			pl_som_salvar();
+		}
+		obs_source_release(target);
 	}
 
 	/* 02/12: o id fixo do canal (uuid da fonte) para a central de comandos */
@@ -391,6 +441,13 @@ public:
 
 	bool eventFilter(QObject *watched, QEvent *event) override
 	{
+		if (janela && watched == name && event->type() == QEvent::MouseButtonDblClick) {
+			renomear();
+			return true;
+		}
+		if (janela && (watched == name || watched == volume)) {
+			return QFrame::eventFilter(watched, event);
+		}
 		if (upright && (watched == name || watched == volume) && event->type() == QEvent::MouseButtonRelease) {
 			auto *mouse = static_cast<QMouseEvent *>(event);
 			if (mouse->button() == Qt::LeftButton) {
@@ -503,6 +560,17 @@ public:
 		if (volume->text() != value) {
 			volume->setText(value);
 		}
+		if (origem) {
+			char texto[256];
+			pl_som_origem(target, texto, sizeof(texto));
+			if (origem->text() != QString::fromUtf8(texto)) {
+				origem->setText(QString::fromUtf8(texto));
+			}
+			QString atual = QString::fromUtf8(obs_source_get_name(target));
+			if (name->text() != atual) {
+				name->setText(atual);
+			}
+		}
 		if (upright && shownMuted != (int)muted) {
 			shownMuted = (int)muted;
 			name->setStyleSheet(QString("color: %1;").arg(muted ? SOMUN_GRAY : SOMUN_TEXT));
@@ -535,6 +603,8 @@ private:
 	}
 
 	bool upright = false;
+	bool janela = false;
+	QLabel *origem = nullptr;
 	int shownMuted = -1;
 	obs_weak_source_t *source = nullptr;
 	obs_volmeter_t *volmeter = nullptr;
@@ -557,8 +627,12 @@ private:
 
 class AudioDock : public QWidget {
 public:
-	explicit AudioDock(QWidget *parent, bool upright = false) : QWidget(parent), upright(upright)
+	explicit AudioDock(QWidget *parent, bool upright = false, bool janela = false)
+		: QWidget(parent),
+		  upright(upright || janela),
+		  janela(janela)
 	{
+		upright = this->upright; /* o parâmetro tem o mesmo nome do campo */
 		auto *outer = new QVBoxLayout(this);
 		outer->setContentsMargins(upright ? 12 : 8, upright ? 10 : 6, upright ? 12 : 8, upright ? 10 : 6);
 		outer->setSpacing(6);
@@ -568,9 +642,18 @@ public:
 		top->setSpacing(6);
 		if (upright) {
 			/* Cabeçalho do Som na mesa: o título, a escolha do fone e o "ouvir tudo". */
-			auto *title = new QLabel(QString::fromUtf8(obs_module_text("Audio.MixerTitle")), this);
-			title->setObjectName("somunPanelTitle");
-			top->addWidget(title);
+			if (!janela) {
+				auto *title = new QLabel(QString::fromUtf8(obs_module_text("Audio.MixerTitle")), this);
+				title->setObjectName("somunPanelTitle");
+				top->addWidget(title);
+				/* 03/12: o painel da mesa é o resumo; a janela Som tem tudo */
+				auto *abrir = new QPushButton(QString::fromUtf8(obs_module_text("Som.Open")), this);
+				abrir->setToolTip(QString::fromUtf8(obs_module_text("Som.OpenTip")));
+				connect(abrir, &QPushButton::clicked, this, [this]() { pl_janela_som_open(window()); });
+				top->addWidget(abrir);
+			} else {
+				top->addWidget(new QLabel(QString::fromUtf8(obs_module_text("Som.Headphone")), this));
+			}
 			top->addStretch(1);
 		} else {
 			top->addWidget(new QLabel(QString::fromUtf8(obs_module_text("Audio.Device")), this));
@@ -763,7 +846,7 @@ private:
 	Card *card(size_t index)
 	{
 		while (cards.size() <= index) {
-			auto *created = new Card(holder, upright);
+			auto *created = new Card(holder, upright, janela);
 			row->insertWidget((int)cards.size(), created);
 			cards.push_back(created);
 		}
@@ -774,7 +857,10 @@ private:
 	void rebuild()
 	{
 		std::vector<std::pair<obs_source_t *, bool>> wanted;
-		for (int channel = 1; channel <= 6; channel++) {
+		for (int channel = 1; channel <= PL_SOM_ULTIMO_CANAL; channel++) {
+			if (!pl_som_canal_global(channel)) {
+				continue;
+			}
 			obs_source_t *source = obs_get_output_source(channel);
 			if (!source) {
 				continue;
@@ -846,6 +932,7 @@ private:
 	}
 
 	bool upright = false;
+	bool janela = false;
 	QComboBox *devices = nullptr;
 	QPushButton *all = nullptr;
 	QPushButton *together = nullptr;
@@ -904,6 +991,14 @@ QWidget *pl_audio_dock_create(QWidget *parent)
 QWidget *pl_audio_mixer_create(QWidget *parent)
 {
 	auto *created = new AudioDock(parent, true);
+	instances.push_back(created);
+	created->start();
+	return created;
+}
+
+QWidget *pl_audio_janela_create(QWidget *parent)
+{
+	auto *created = new AudioDock(parent, true, true);
 	instances.push_back(created);
 	created->start();
 	return created;

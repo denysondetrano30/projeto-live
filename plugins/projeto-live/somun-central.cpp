@@ -13,6 +13,7 @@
  */
 
 #include "somun-central.h"
+#include "somun-som.h"
 #include "studio-window.h"
 
 #include <obs-frontend-api.h>
@@ -93,6 +94,18 @@ obs_source_t *acharFonte(const char *id)
 	if (!fonte) {
 		fonte = obs_get_source_by_name(id);
 	}
+	/* os canais da placa são fontes privadas (somun-som.cpp): procura nos canais globais */
+	for (int ch = 1; !fonte && ch <= PL_SOM_ULTIMO_CANAL; ch++) {
+		if (!pl_som_canal_global(ch)) {
+			continue;
+		}
+		obs_source_t *g = obs_get_output_source(ch);
+		if (g && (strcmp(obs_source_get_uuid(g), id) == 0 || strcmp(obs_source_get_name(g), id) == 0)) {
+			fonte = g;
+		} else {
+			obs_source_release(g);
+		}
+	}
 	return fonte;
 }
 
@@ -166,7 +179,10 @@ void ligarSinais(obs_source_t *fonte, bool ligar)
 std::vector<obs_source_t *> listaAtual()
 {
 	std::vector<obs_source_t *> lista;
-	for (int ch = 1; ch <= 6; ch++) {
+	for (int ch = 1; ch <= PL_SOM_ULTIMO_CANAL; ch++) {
+		if (!pl_som_canal_global(ch)) {
+			continue;
+		}
 		obs_source_t *fonte = obs_get_output_source(ch);
 		if (!fonte) {
 			continue;
