@@ -26,6 +26,10 @@ target_sources(
     color-mode.h
     director-dock.cpp
     director-dock.h
+    mesa-teste.cpp
+    mesa-teste.h
+    somun-central.cpp
+    somun-central.h
     intercom-audio.c
     intercom-audio.h
     intercom-stream.h

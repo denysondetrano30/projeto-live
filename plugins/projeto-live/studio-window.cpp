@@ -114,6 +114,8 @@
 #include "vertical-pan.h"
 #include "vertical-record.h"
 #include "watch-window.h"
+#include "somun-central.h"
+#include "mesa-teste.h"
 
 namespace {
 
@@ -950,14 +952,14 @@ public:
 		cutFont.setPointSizeF(cutFont.pointSizeF() + 2.0);
 		cut->setFont(cutFont);
 		cut->setToolTip(msg("Studio.CutHint"));
-		connect(cut, &QPushButton::clicked, this, []() { cutFromAnywhere(); });
+		connect(cut, &QPushButton::clicked, this, []() { pl_central_cortar(PL_ORIGEM_TELA); });
 		center->addWidget(cut);
 		transition = new QPushButton(msg("Studio.Transition"), this);
 		transition->setMinimumSize(120, 34);
 		transition->setFocusPolicy(Qt::NoFocus);
 		transition->setToolTip(msg("Studio.TransitionHint"));
 		transition->setContextMenuPolicy(Qt::CustomContextMenu);
-		connect(transition, &QPushButton::clicked, this, []() { transitionFromAnywhere(); });
+		connect(transition, &QPushButton::clicked, this, []() { pl_central_transicao(PL_ORIGEM_TELA); });
 		connect(transition, &QWidget::customContextMenuRequested, this,
 			[this]() { pl_transitions_dialog_show(window()); });
 		center->addWidget(transition);
@@ -1139,8 +1141,8 @@ public:
 		formatButton->setStyleSheet(QString("QPushButton { background: %1; color: %2; border: 1px solid %3;"
 						    " border-radius: 6px; padding: 3px 10px; }"
 						    "QPushButton:disabled { color: %4; }")
-						    .arg(QString(SOMUN_PANEL2), QString(SOMUN_TEXT), QString(SOMUN_LINE2),
-							 QString(SOMUN_GRAY2)));
+						    .arg(QString(SOMUN_PANEL2), QString(SOMUN_TEXT),
+							 QString(SOMUN_LINE2), QString(SOMUN_GRAY2)));
 		connect(formatButton, &QPushButton::clicked, this, [this]() { chooseFormat(); });
 		top->addWidget(formatButton);
 		top->addStretch(1);
@@ -1272,7 +1274,7 @@ public:
 		cutFont.setPointSizeF(cutFont.pointSizeF() + 2.0);
 		cutButton->setFont(cutFont);
 		cutButton->setToolTip(msg("Studio.CutHint"));
-		connect(cutButton, &QPushButton::clicked, this, []() { cutNow(); });
+		connect(cutButton, &QPushButton::clicked, this, []() { pl_central_cortar(PL_ORIGEM_TELA); });
 		center->addWidget(cutButton);
 		/* A transição: o nome dela é o botão (faz a troca com a transição); o botão direito abre a
 		 * janelinha das transições. */
@@ -1281,7 +1283,7 @@ public:
 		transitionButton->setFocusPolicy(Qt::NoFocus);
 		transitionButton->setToolTip(msg("Studio.TransitionHint"));
 		transitionButton->setContextMenuPolicy(Qt::CustomContextMenu);
-		connect(transitionButton, &QPushButton::clicked, this, []() { transitionNow(); });
+		connect(transitionButton, &QPushButton::clicked, this, []() { pl_central_transicao(PL_ORIGEM_TELA); });
 		connect(transitionButton, &QWidget::customContextMenuRequested, this,
 			[this]() { pl_transitions_dialog_show(this); });
 		center->addWidget(transitionButton);
@@ -1547,6 +1549,10 @@ private:
 		/* Os menus do OBS (Arquivo, Editar, Visualizar...): os mesmos, não uma cópia. */
 		if (auto *main = qobject_cast<QMainWindow *>(obsWindow())) {
 			QMenu *obsMenus = menu.addMenu(msg("Studio.ObsMenus"));
+			/* 02/12: a mesa de teste (pedido 06), só para teste da central de comandos */
+			QAction *mesa = obsMenus->addAction(msg("Mesa.Menu"));
+			connect(mesa, &QAction::triggered, this, [this]() { pl_mesa_teste_open(this); });
+			obsMenus->addSeparator();
 			for (QAction *action : main->menuBar()->actions()) {
 				obsMenus->addAction(action);
 			}
@@ -2250,6 +2256,12 @@ void frontendEvent(enum obs_frontend_event event, void *)
 void pl_studio_cut()
 {
 	cutFromAnywhere();
+}
+
+/* 02/12: a central de comandos (somun-central.cpp) chama a transição por aqui. */
+void pl_studio_transition()
+{
+	transitionFromAnywhere();
 }
 
 /* 01/12: Stream Deck/Companion (stream-deck.cpp). Sem a nossa janela (Modo OBS), liga/para direto. */

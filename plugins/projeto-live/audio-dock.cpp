@@ -61,6 +61,7 @@
 #include "phone-source.h"
 #include "somun-style.h"
 #include "scene-audio.h"
+#include "somun-central.h"
 
 namespace {
 
@@ -178,7 +179,7 @@ public:
 		outer->addLayout(faderRow);
 		connect(slider, &QSlider::valueChanged, this, [this](int value) {
 			if (fader && !syncing) {
-				obs_fader_set_deflection(fader, (float)value / 1000.0f);
+				pl_central_volume(uuid().c_str(), (float)value / 1000.0f, PL_ORIGEM_TELA);
 			}
 		});
 
@@ -245,13 +246,8 @@ public:
 		bottom->addWidget(phone, 1);
 		outer->addLayout(bottom);
 
-		connect(mute, &QPushButton::clicked, this, [this](bool on) {
-			obs_source_t *target = obs_weak_source_get_source(source);
-			if (target) {
-				obs_source_set_muted(target, on);
-				obs_source_release(target);
-			}
-		});
+		connect(mute, &QPushButton::clicked, this,
+			[this](bool on) { pl_central_mudo(uuid().c_str(), on, PL_ORIGEM_TELA); });
 		connect(phone, &QPushButton::clicked, this, [this](bool on) { setListening(on); });
 	}
 
@@ -294,7 +290,7 @@ public:
 		outer->addLayout(faderRow, 1);
 		connect(slider, &QSlider::valueChanged, this, [this](int value) {
 			if (fader && !syncing) {
-				obs_fader_set_deflection(fader, (float)value / 1000.0f);
+				pl_central_volume(uuid().c_str(), (float)value / 1000.0f, PL_ORIGEM_TELA);
 			}
 		});
 
@@ -327,13 +323,18 @@ public:
 			[this](const QPoint &pos) { uprightMenu(pos); });
 	}
 
-	void toggleMute()
+	/* 02/12: o id fixo do canal (uuid da fonte) para a central de comandos */
+	std::string uuid() const
 	{
 		obs_source_t *target = obs_weak_source_get_source(source);
-		if (target) {
-			obs_source_set_muted(target, !obs_source_muted(target));
-			obs_source_release(target);
-		}
+		std::string id = target ? obs_source_get_uuid(target) : "";
+		obs_source_release(target);
+		return id;
+	}
+
+	void toggleMute()
+	{
+		pl_central_alternar_mudo(uuid().c_str(), PL_ORIGEM_TELA);
 		refresh();
 	}
 
@@ -448,9 +449,10 @@ public:
 		if (!target) {
 			return;
 		}
-		/* Ligado = ouvir e continuar na saída (nunca só ouvir: isso tiraria o som da live). */
-		obs_source_set_monitoring_enabled(target, on);
+		/* Ligado = ouvir e continuar na saída (nunca só ouvir: isso tiraria o som da live).
+		 * 02/12: pela central de comandos. */
 		obs_source_release(target);
+		pl_central_ouvir(uuid().c_str(), on, PL_ORIGEM_TELA);
 		QSignalBlocker block(phone);
 		phone->setChecked(on);
 	}

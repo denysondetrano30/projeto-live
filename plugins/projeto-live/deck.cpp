@@ -53,6 +53,7 @@
 #include "qrcodegen.h"
 #include "somun-style.h"
 #include "studio-window.h"
+#include "somun-central.h"
 
 namespace {
 
@@ -73,18 +74,6 @@ double dbToDeflection(double db)
 		return 0.0;
 	}
 	return (-std::log10(-db + LOG_OFFSET_DB) - LOG_RANGE_VAL) / (LOG_OFFSET_VAL - LOG_RANGE_VAL);
-}
-
-double deflectionToDb(double def)
-{
-	if (def >= 1.0) {
-		return 0.0;
-	}
-	if (def <= 0.0) {
-		return -INFINITY;
-	}
-	return -(LOG_RANGE_DB + LOG_OFFSET_DB) * std::pow((LOG_RANGE_DB + LOG_OFFSET_DB) / LOG_OFFSET_DB, -def) +
-	       LOG_OFFSET_DB;
 }
 
 /* Os canais do Som: os globais com som e os sons da cena no ar (como o mixer da mesa). */
@@ -128,32 +117,20 @@ void act(const QJsonObject &action)
 {
 	QString kind = action.value("a").toString();
 	QByteArray id = action.value("id").toString().toUtf8();
+	/* 02/12: tudo pela central de comandos (somun-central.cpp), o mesmo caminho da tela */
 	if (kind == "previa") {
-		obs_source_t *scene = obs_get_source_by_name(id.constData());
-		if (scene && obs_scene_from_source(scene)) {
-			if (obs_frontend_preview_program_mode_active()) {
-				obs_frontend_set_current_preview_scene(scene);
-			} else {
-				obs_frontend_set_current_scene(scene);
-			}
-		}
-		obs_source_release(scene);
+		pl_central_previa(id.constData(), PL_ORIGEM_CELULAR);
 	} else if (kind == "cortar") {
-		pl_studio_cut();
+		pl_central_cortar(PL_ORIGEM_CELULAR);
 	} else if (kind == "arte") {
 		pl_artes_deck_toggle(id.toStdString());
 	} else if (kind == "vol" || kind == "mudo") {
-		obs_source_t *source = obs_get_source_by_name(id.constData());
-		if (source) {
-			if (kind == "vol") {
-				double def = std::clamp(action.value("v").toDouble(), 0.0, 1.0);
-				double db = deflectionToDb(def);
-				obs_source_set_volume(source, std::isinf(db) ? 0.0f : (float)std::pow(10.0, db / 20.0));
-			} else {
-				obs_source_set_muted(source, action.value("on").toBool());
-			}
+		if (kind == "vol") {
+			pl_central_volume(id.constData(), (float)std::clamp(action.value("v").toDouble(), 0.0, 1.0),
+					  PL_ORIGEM_CELULAR);
+		} else {
+			pl_central_mudo(id.constData(), action.value("on").toBool(), PL_ORIGEM_CELULAR);
 		}
-		obs_source_release(source);
 	}
 }
 

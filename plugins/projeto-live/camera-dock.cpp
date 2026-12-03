@@ -95,6 +95,7 @@
 #include "webcam-source.h"
 #include "transitions-dialog.h"
 #include "vertical-pan.h"
+#include "somun-central.h"
 
 namespace {
 
@@ -710,18 +711,15 @@ public:
 		}
 	}
 
-	/* Um clique: manda para a prévia; no modo normal (sem prévia) já põe no ar, com a transição. */
+	/* Um clique: manda para a prévia; no modo normal (sem prévia) já põe no ar, com a transição.
+	 * 02/12: pela central de comandos (o mesmo caminho do deck e, no futuro, da mesa física). */
 	void sendToPreview()
 	{
 		obs_source_t *scene = source();
 		if (!scene) {
 			return;
 		}
-		if (obs_frontend_preview_program_mode_active()) {
-			obs_frontend_set_current_preview_scene(scene);
-		} else {
-			obs_frontend_set_current_scene(scene);
-		}
+		pl_central_previa(obs_source_get_uuid(scene), PL_ORIGEM_TELA);
 		obs_source_release(scene);
 	}
 
