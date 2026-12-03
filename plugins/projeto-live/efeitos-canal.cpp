@@ -16,6 +16,7 @@
 #include <obs.h>
 
 #include <QAbstractItemModel>
+#include <QApplication>
 #include <QColor>
 #include <QFont>
 #include <QListWidget>
@@ -141,8 +142,8 @@ private:
 	/* refaz as etiquetas só quando algo mudou (efeito posto, tirado, renomeado, ligado/desligado) */
 	void atualizar()
 	{
-		if (lista->state() == QAbstractItemView::DraggingState) {
-			return;
+		if (QApplication::mouseButtons() != Qt::NoButton) {
+			return; /* no meio de um arrastar: não refaz a lista embaixo do dedo */
 		}
 		std::vector<Visto> v = efeitosAgora();
 		QStringList assinatura;

@@ -491,8 +491,8 @@ public:
 		if (!upright) {
 			name->setToolTip(name->text());
 		} else if (!janela) {
-			name->setToolTip(name->text() + "
-" + QString::fromUtf8(obs_module_text("Audio.UprightHint")));
+			name->setToolTip(name->text() + QStringLiteral("\n") +
+					 QString::fromUtf8(obs_module_text("Audio.UprightHint")));
 		}
 		/* 03/12, janela Som: os efeitos do canal, embaixo de "de onde vem" */
 		if (janela && origem) {
