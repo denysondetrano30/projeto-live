@@ -19,7 +19,10 @@
 #include <QApplication>
 #include <QColor>
 #include <QFont>
+#include <QEvent>
 #include <QListWidget>
+#include <QMouseEvent>
+#include <QSizePolicy>
 #include <QMenu>
 #include <QPushButton>
 #include <QTimer>
@@ -66,9 +69,14 @@ public:
 		col->setSpacing(3);
 
 		lista = new QListWidget(this);
-		lista->setDragDropMode(QAbstractItemView::InternalMove);
-		lista->setDefaultDropAction(Qt::MoveAction);
+		/* 03/12: o arrastar é nosso (o da lista não mudava a ordem); a linha não cresce para não roubar
+		 * espaço do fader */
+		setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+		lista->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+		lista->setDragDropMode(QAbstractItemView::NoDragDrop);
 		lista->setSelectionMode(QAbstractItemView::SingleSelection);
+		lista->setMouseTracking(true);
+		lista->viewport()->installEventFilter(this);
 		lista->setFocusPolicy(Qt::NoFocus);
 		lista->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
 		lista->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -94,18 +102,9 @@ public:
 		col->addWidget(mais);
 
 		connect(mais, &QPushButton::clicked, this, [this]() { menuMais(); });
-		connect(lista, &QListWidget::itemClicked, this, [this](QListWidgetItem *item) { ajustar(item); });
 		connect(lista, &QWidget::customContextMenuRequested, this, [this](const QPoint &pos) {
 			menuEfeito(lista->itemAt(pos), lista->viewport()->mapToGlobal(pos));
 		});
-		/* arrastar para mudar a ordem: lê a ordem nova depois que a lista terminar de mexer */
-		auto reordenar = [this]() {
-			if (!montando) {
-				QTimer::singleShot(0, this, [this]() { aplicarOrdem(); });
-			}
-		};
-		connect(lista->model(), &QAbstractItemModel::rowsMoved, this, reordenar);
-		connect(lista->model(), &QAbstractItemModel::rowsInserted, this, reordenar);
 
 		auto *relogio = new QTimer(this);
 		relogio->setInterval(700);
@@ -115,6 +114,60 @@ public:
 	}
 
 	~EfeitosCanal() override { obs_weak_source_release(fonte); }
+
+protected:
+	/* clicar ajusta; segurar e arrastar até outra etiqueta muda a ordem */
+	bool eventFilter(QObject *obj, QEvent *ev) override
+	{
+		if (obj != lista->viewport()) {
+			return QWidget::eventFilter(obj, ev);
+		}
+		if (ev->type() == QEvent::MouseButtonPress) {
+			auto *m = static_cast<QMouseEvent *>(ev);
+			if (m->button() == Qt::LeftButton) {
+				pegada = lista->row(lista->itemAt(m->position().toPoint()));
+				inicio = m->position().toPoint();
+				arrastando = false;
+				return pegada >= 0;
+			}
+		} else if (ev->type() == QEvent::MouseMove && pegada >= 0) {
+			auto *m = static_cast<QMouseEvent *>(ev);
+			QPoint aqui = m->position().toPoint();
+			if (!arrastando && (aqui - inicio).manhattanLength() >= QApplication::startDragDistance()) {
+				arrastando = true;
+				lista->viewport()->setCursor(Qt::ClosedHandCursor);
+			}
+			if (arrastando) {
+				int alvo = linhaAlvo(aqui);
+				/* a etiqueta onde vai cair fica marcada */
+				lista->clearSelection();
+				if (alvo >= 0 && alvo != pegada) {
+					lista->item(alvo)->setSelected(true);
+				}
+			}
+			return true;
+		} else if (ev->type() == QEvent::MouseButtonRelease && pegada >= 0) {
+			auto *m = static_cast<QMouseEvent *>(ev);
+			int de = pegada;
+			pegada = -1;
+			lista->viewport()->unsetCursor();
+			lista->clearSelection();
+			if (arrastando) {
+				arrastando = false;
+				int para = linhaAlvo(m->position().toPoint());
+				if (para != de) {
+					mover(de, para);
+				} else {
+					mostrada.clear();
+					atualizar();
+				}
+			} else {
+				ajustar(lista->item(de));
+			}
+			return true;
+		}
+		return QWidget::eventFilter(obj, ev);
+	}
 
 private:
 	struct Visto {
@@ -140,9 +193,43 @@ private:
 	}
 
 	/* refaz as etiquetas só quando algo mudou (efeito posto, tirado, renomeado, ligado/desligado) */
+	/* a etiqueta embaixo do ponteiro (acima da primeira = primeira; abaixo da última = última) */
+	int linhaAlvo(const QPoint &p)
+	{
+		int n = lista->count();
+		if (n == 0) {
+			return -1;
+		}
+		QListWidgetItem *item = lista->itemAt(QPoint(lista->viewport()->width() / 2, p.y()));
+		if (item) {
+			return lista->row(item);
+		}
+		return p.y() < lista->visualItemRect(lista->item(0)).top() ? 0 : n - 1;
+	}
+
+	/* muda o efeito da posição "de" para "para" na corrente do canal */
+	void mover(int de, int para)
+	{
+		obs_source_t *canal = obs_weak_source_get_source(fonte);
+		obs_source_t *filtro = filtroDo(lista->item(de), canal);
+		obs_source_t *outro = filtroDo(lista->item(para), canal);
+		if (filtro && outro) {
+			int destino = obs_source_filter_get_index(canal, outro);
+			if (destino >= 0) {
+				obs_source_filter_set_index(canal, filtro, (size_t)destino);
+				guardar();
+			}
+		}
+		obs_source_release(outro);
+		obs_source_release(filtro);
+		obs_source_release(canal);
+		mostrada.clear();
+		atualizar();
+	}
+
 	void atualizar()
 	{
-		if (QApplication::mouseButtons() != Qt::NoButton) {
+		if (pegada >= 0) {
 			return; /* no meio de um arrastar: não refaz a lista embaixo do dedo */
 		}
 		std::vector<Visto> v = efeitosAgora();
@@ -292,25 +379,6 @@ private:
 		atualizar();
 	}
 
-	void aplicarOrdem()
-	{
-		obs_source_t *canal = obs_weak_source_get_source(fonte);
-		if (!canal) {
-			return;
-		}
-		for (int i = 0; i < lista->count(); i++) {
-			obs_source_t *filtro = filtroDo(lista->item(i), canal);
-			if (filtro) {
-				obs_source_filter_set_index(canal, filtro, (size_t)i);
-				obs_source_release(filtro);
-			}
-		}
-		obs_source_release(canal);
-		guardar();
-		mostrada.clear(); /* refaz com a ordem de verdade */
-		atualizar();
-	}
-
 	/* os canais da placa moram em somun-som.json; os outros na coleção de cenas */
 	void guardar()
 	{
@@ -323,6 +391,9 @@ private:
 	QPushButton *mais = nullptr;
 	QStringList mostrada;
 	bool montando = false;
+	int pegada = -1;
+	QPoint inicio;
+	bool arrastando = false;
 };
 
 } // namespace
