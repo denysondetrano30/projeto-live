@@ -47,6 +47,7 @@
 #include <QScrollArea>
 #include <QSignalBlocker>
 #include <QSlider>
+#include <QStyle>
 #include <QString>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -66,6 +67,7 @@
 #include "somun-central.h"
 #include "somun-som.h"
 #include "janela-som.h"
+#include "efeitos-canal.h"
 
 namespace {
 
@@ -141,6 +143,31 @@ private:
 };
 
 /* ------------------------------------------------------------------------- */
+/* Nome que não corta: se não cabe, termina em "…" (03/12: na mesa os nomes saíam cortados) */
+
+class NomeLabel : public QLabel {
+public:
+	using QLabel::QLabel;
+	QSize minimumSizeHint() const override { return QSize(16, QLabel::minimumSizeHint().height()); }
+
+protected:
+	void paintEvent(QPaintEvent *) override
+	{
+		QPainter painter(this);
+		QRect area = contentsRect();
+		QString texto = fontMetrics().elidedText(text(), Qt::ElideRight, area.width());
+		style()->drawItemText(&painter, area, (int)alignment(), palette(), isEnabled(), texto,
+				      foregroundRole());
+	}
+};
+
+/* abre a janela Som (onde moram os efeitos de cada canal) */
+void abrirJanelaSom(QWidget *de)
+{
+	pl_janela_som_open(de ? de->window() : nullptr);
+}
+
+/* ------------------------------------------------------------------------- */
 /* Um canal                                                                  */
 
 class Card : public QFrame {
@@ -204,11 +231,7 @@ public:
 				menu.addAction(QString::fromUtf8(obs_module_text("AudioFilters.AdvancedMenu")));
 			QAction *chosen = menu.exec(mapToGlobal(pos));
 			if (chosen == filters) {
-				obs_source_t *target = obs_weak_source_get_source(source);
-				if (target) {
-					obs_frontend_open_source_filters(target);
-					obs_source_release(target);
-				}
+				abrirJanelaSom(this); /* 03/12: os efeitos moram no canal, na janela Som */
 			} else if (chosen == advanced) {
 				auto *main = static_cast<QWidget *>(obs_frontend_get_main_window());
 				QAction *open = main ? main->findChild<QAction *>("actionAdvAudioProperties") : nullptr;
@@ -302,12 +325,12 @@ public:
 			}
 		});
 
-		name = new QLabel(this);
+		name = new NomeLabel(this);
 		name->setAlignment(Qt::AlignCenter);
 		name->setCursor(Qt::PointingHandCursor);
 		name->setToolTip(QString::fromUtf8(obs_module_text("Audio.UprightHint")));
 		outer->addWidget(name);
-		volume = new QLabel(this);
+		volume = new NomeLabel(this);
 		volume->setAlignment(Qt::AlignCenter);
 		volume->setStyleSheet(QString("color: %1;").arg(SOMUN_GRAY));
 		outer->addWidget(volume);
@@ -326,7 +349,7 @@ public:
 		if (janela) {
 			name->setCursor(Qt::IBeamCursor);
 			name->setToolTip(QString::fromUtf8(obs_module_text("Som.RenameHint")));
-			origem = new QLabel(this);
+			origem = new NomeLabel(this);
 			origem->setAlignment(Qt::AlignCenter);
 			origem->setStyleSheet(QString("color: %1; font-size: 11px;").arg(SOMUN_GRAY));
 			outer->addWidget(origem);
@@ -425,11 +448,7 @@ public:
 			obs_source_release(target);
 			obs_source_release(scene);
 		} else if (chosen == filters) {
-			obs_source_t *target = obs_weak_source_get_source(source);
-			if (target) {
-				obs_frontend_open_source_filters(target);
-				obs_source_release(target);
-			}
+			abrirJanelaSom(this); /* 03/12: os efeitos moram no canal, na janela Som */
 		} else if (chosen == advanced) {
 			auto *main = static_cast<QWidget *>(obs_frontend_get_main_window());
 			QAction *open = main ? main->findChild<QAction *>("actionAdvAudioProperties") : nullptr;
@@ -471,6 +490,16 @@ public:
 		name->setText(QString::fromUtf8(obs_source_get_name(target)));
 		if (!upright) {
 			name->setToolTip(name->text());
+		} else if (!janela) {
+			name->setToolTip(name->text() + "
+" + QString::fromUtf8(obs_module_text("Audio.UprightHint")));
+		}
+		/* 03/12, janela Som: os efeitos do canal, embaixo de "de onde vem" */
+		if (janela && origem) {
+			delete efeitos;
+			efeitos = pl_efeitos_canal_create(this, target);
+			auto *col = static_cast<QVBoxLayout *>(layout());
+			col->insertWidget(col->indexOf(origem) + 1, efeitos);
 		}
 		shownMuted = -1;
 		isGlobal = global;
@@ -605,6 +634,7 @@ private:
 	bool upright = false;
 	bool janela = false;
 	QLabel *origem = nullptr;
+	QWidget *efeitos = nullptr;
 	int shownMuted = -1;
 	obs_weak_source_t *source = nullptr;
 	obs_volmeter_t *volmeter = nullptr;

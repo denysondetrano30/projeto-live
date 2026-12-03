@@ -103,6 +103,8 @@ const std::map<std::string, std::vector<std::string>> &mainKeys()
 		{"limiter_filter", {"threshold", "release_time"}},
 		{"gain_filter", {"db"}},
 		{"compressor_filter", {"ratio", "threshold"}},
+		{"noise_gate_filter", {"open_threshold", "close_threshold"}},
+		{"basic_eq_filter", {"low", "mid", "high"}},
 	};
 	return keys;
 }
@@ -133,12 +135,12 @@ QPushButton *primaryButton(const QString &text, QWidget *parent)
 {
 	auto *save = new QPushButton(text, parent);
 	save->setDefault(true);
-	save->setStyleSheet(QStringLiteral("QPushButton { background: #FFFFFF; color: #141414; border: none; border-radius: 6px;"
-					   " font-weight: 600; padding: 6px 14px; }"
-					   "QPushButton:hover { background: #E6E6E6; }"));
+	save->setStyleSheet(
+		QStringLiteral("QPushButton { background: #FFFFFF; color: #141414; border: none; border-radius: 6px;"
+			       " font-weight: 600; padding: 6px 14px; }"
+			       "QPushButton:hover { background: #E6E6E6; }"));
 	return save;
 }
-
 
 /* Cor do OBS (0xAABBGGRR) <-> QColor. */
 QColor toQColor(long long value)
@@ -268,7 +270,8 @@ private:
 						"QPushButton:hover { color: #FFFFFF; }"));
 					auto paint = [toggle, more](bool open) {
 						toggle->setText(msg("SourceWin.MoreOptions") +
-								(open ? QStringLiteral("  \u25BE") : QStringLiteral("  \u25B8")));
+								(open ? QStringLiteral("  \u25BE")
+								      : QStringLiteral("  \u25B8")));
 						more->setVisible(open);
 					};
 					paint(moreOpen);
@@ -429,7 +432,8 @@ private:
 		for (size_t i = 0; i < obs_property_frame_rate_options_count(p); i++) {
 			const char *option = obs_property_frame_rate_option_name(p, i);
 			const char *text = obs_property_frame_rate_option_description(p, i);
-			combo->addItem(QString::fromUtf8(text ? text : option), QStringLiteral("o:") + QString::fromUtf8(option));
+			combo->addItem(QString::fromUtf8(text ? text : option),
+				       QStringLiteral("o:") + QString::fromUtf8(option));
 			if (nowOption && option && strcmp(nowOption, option) == 0) {
 				current = combo->count() - 1;
 			}
@@ -438,10 +442,10 @@ private:
 			uint32_t num, den;
 			const char *text;
 		};
-		static const Common common[] = {{60, 1, "60"},	     {60000, 1001, "59,94"}, {50, 1, "50"},
-						 {30, 1, "30"},	     {30000, 1001, "29,97"}, {25, 1, "25"},
-						 {24, 1, "24"},	     {24000, 1001, "23,976"}, {15, 1, "15"},
-						 {10, 1, "10"}};
+		static const Common common[] = {{60, 1, "60"}, {60000, 1001, "59,94"},  {50, 1, "50"},
+						{30, 1, "30"}, {30000, 1001, "29,97"},  {25, 1, "25"},
+						{24, 1, "24"}, {24000, 1001, "23,976"}, {15, 1, "15"},
+						{10, 1, "10"}};
 		size_t ranges = obs_property_frame_rate_fps_ranges_count(p);
 		for (const Common &c : common) {
 			double fps = (double)c.num / c.den;
@@ -457,7 +461,8 @@ private:
 				continue;
 			}
 			combo->addItem(QString::fromUtf8(c.text), QStringLiteral("f:%1/%2").arg(c.num).arg(c.den));
-			if (!nowOption && now.denominator && (uint64_t)now.numerator * c.den == (uint64_t)c.num * now.denominator) {
+			if (!nowOption && now.denominator &&
+			    (uint64_t)now.numerator * c.den == (uint64_t)c.num * now.denominator) {
 				current = combo->count() - 1;
 			}
 		}
@@ -482,7 +487,8 @@ private:
 				fps.numerator = parts.value(0).toUInt();
 				fps.denominator = parts.value(1).toUInt();
 			}
-			obs_data_set_frames_per_second(s, obs_property_name(p), fps, option.isEmpty() ? nullptr : option.constData());
+			obs_data_set_frames_per_second(s, obs_property_name(p), fps,
+						       option.isEmpty() ? nullptr : option.constData());
 			changed(p, s);
 			obs_data_release(s);
 		});
@@ -616,7 +622,8 @@ private:
 			auto *edit = new QPlainTextEdit(value);
 			edit->setMinimumHeight(90);
 			edit->setMaximumHeight(160);
-			connect(edit, &QPlainTextEdit::textChanged, this, [edit, setText]() { setText(edit->toPlainText()); });
+			connect(edit, &QPlainTextEdit::textChanged, this,
+				[edit, setText]() { setText(edit->toPlainText()); });
 			addRow(p, column, edit);
 			break;
 		}
@@ -752,8 +759,9 @@ private:
 				break;
 			default: {
 				QString text = data.toString();
-				if (combo->isEditable() && (combo->currentIndex() < 0 ||
-							    combo->currentText() != combo->itemText(combo->currentIndex()))) {
+				if (combo->isEditable() &&
+				    (combo->currentIndex() < 0 ||
+				     combo->currentText() != combo->itemText(combo->currentIndex()))) {
 					text = combo->currentText(); /* escrito à mão */
 				}
 				obs_data_set_string(s, key, text.toUtf8().constData());
@@ -788,8 +796,8 @@ private:
 			if (alpha) {
 				options |= QColorDialog::ShowAlphaChannel;
 			}
-			QColor chosen = QColorDialog::getColor(start, this, QString::fromUtf8(obs_property_description(p)),
-							       options);
+			QColor chosen = QColorDialog::getColor(start, this,
+							       QString::fromUtf8(obs_property_description(p)), options);
 			if (chosen.isValid()) {
 				paint(chosen);
 				obs_data_set_int(s, obs_property_name(p), fromQColor(chosen, alpha));
@@ -810,7 +818,8 @@ private:
 		if (!font) {
 			return QString();
 		}
-		return QStringLiteral("%1 · %2").arg(QString::fromUtf8(obs_data_get_string(font, "face")))
+		return QStringLiteral("%1 · %2")
+			.arg(QString::fromUtf8(obs_data_get_string(font, "face")))
 			.arg(obs_data_get_int(font, "size"));
 	}
 
@@ -839,13 +848,15 @@ private:
 				obs_data_release(current);
 			}
 			bool ok = false;
-			QFont chosen = QFontDialog::getFont(&ok, start, this, QString::fromUtf8(obs_property_description(p)));
+			QFont chosen =
+				QFontDialog::getFont(&ok, start, this, QString::fromUtf8(obs_property_description(p)));
 			if (ok) {
 				obs_data_t *font = obs_data_create();
 				obs_data_set_string(font, "face", chosen.family().toUtf8().constData());
 				obs_data_set_string(font, "style", chosen.styleName().toUtf8().constData());
 				obs_data_set_int(font, "size", chosen.pointSize() > 0 ? chosen.pointSize() : 36);
-				uint32_t flags = (chosen.bold() ? OBS_FONT_BOLD : 0) | (chosen.italic() ? OBS_FONT_ITALIC : 0) |
+				uint32_t flags = (chosen.bold() ? OBS_FONT_BOLD : 0) |
+						 (chosen.italic() ? OBS_FONT_ITALIC : 0) |
 						 (chosen.underline() ? OBS_FONT_UNDERLINE : 0) |
 						 (chosen.strikeOut() ? OBS_FONT_STRIKEOUT : 0);
 				obs_data_set_int(font, "flags", flags);
@@ -952,8 +963,9 @@ private:
 			QString start = QString::fromUtf8(obs_property_editable_list_default_path(p));
 			auto askText = [this, addText, save]() {
 				bool ok = false;
-				QString text = QInputDialog::getText(this, msg("SourceWin.AddItem"), msg("SourceWin.Item"),
-								     QLineEdit::Normal, QString(), &ok);
+				QString text = QInputDialog::getText(this, msg("SourceWin.AddItem"),
+								     msg("SourceWin.Item"), QLineEdit::Normal,
+								     QString(), &ok);
 				if (ok && !text.trimmed().isEmpty()) {
 					addText(text.trimmed());
 					save();
@@ -965,7 +977,8 @@ private:
 			}
 			QMenu menu(this);
 			menu.addAction(msg("SourceWin.AddFiles"), this, [this, filter, start, addText, save]() {
-				QStringList files = QFileDialog::getOpenFileNames(this, msg("SourceWin.AddFiles"), start, filter);
+				QStringList files =
+					QFileDialog::getOpenFileNames(this, msg("SourceWin.AddFiles"), start, filter);
 				for (const QString &file : files) {
 					addText(file);
 				}
@@ -974,7 +987,8 @@ private:
 				}
 			});
 			menu.addAction(msg("SourceWin.AddFolder"), this, [this, start, addText, save]() {
-				QString dir = QFileDialog::getExistingDirectory(this, msg("SourceWin.AddFolder"), start);
+				QString dir =
+					QFileDialog::getExistingDirectory(this, msg("SourceWin.AddFolder"), start);
 				if (!dir.isEmpty()) {
 					addText(dir);
 					save();
@@ -1052,7 +1066,6 @@ QFrame *footLine(QWidget *parent)
 	line->setStyleSheet(QStringLiteral("background: #2A2A2A;"));
 	return line;
 }
-
 
 /* ---------- Janela de Propriedades ---------- */
 
@@ -1358,7 +1371,8 @@ public:
 		/* À esquerda: a lista (som e imagem juntos) e o "+". */
 		auto *left = new QWidget(this);
 		left->setFixedWidth(220);
-		left->setStyleSheet(QStringLiteral("QWidget#esquerda { background: #1C1C1C; border-right: 1px solid #2A2A2A; }"));
+		left->setStyleSheet(
+			QStringLiteral("QWidget#esquerda { background: #1C1C1C; border-right: 1px solid #2A2A2A; }"));
 		left->setObjectName(QStringLiteral("esquerda"));
 		auto *leftColumn = new QVBoxLayout(left);
 		leftColumn->setContentsMargins(8, 10, 8, 10);
@@ -1423,9 +1437,8 @@ public:
 				obs_source_set_enabled(f, item->checkState() == Qt::Checked);
 			}
 		});
-		connect(list->model(), &QAbstractItemModel::rowsMoved, this, [this]() {
-			QTimer::singleShot(0, this, [this]() { applyListOrder(); });
-		});
+		connect(list->model(), &QAbstractItemModel::rowsMoved, this,
+			[this]() { QTimer::singleShot(0, this, [this]() { applyListOrder(); }); });
 		connect(list, &QListWidget::customContextMenuRequested, this,
 			[this](const QPoint &pos) { showItemMenu(pos); });
 
@@ -1650,7 +1663,8 @@ private:
 		std::vector<std::pair<QString, std::string>> others;
 		const char *id = nullptr;
 		for (size_t i = 0; obs_enum_filter_types(i, &id); i++) {
-			if (!id || quickIds.count(id) || strcmp(id, COLOR_FILTER_ID) == 0 || strcmp(id, "clut_filter") == 0) {
+			if (!id || quickIds.count(id) || strcmp(id, COLOR_FILTER_ID) == 0 ||
+			    strcmp(id, "clut_filter") == 0) {
 				continue;
 			}
 			uint32_t caps = obs_get_source_output_flags(id);
@@ -1705,7 +1719,8 @@ private:
 							     QLineEdit::Normal, now, &ok)
 					       .trimmed();
 			if (ok && !name.isEmpty() && name != now) {
-				obs_source_t *existing = obs_source_get_filter_by_name(source, name.toUtf8().constData());
+				obs_source_t *existing =
+					obs_source_get_filter_by_name(source, name.toUtf8().constData());
 				if (existing) {
 					obs_source_release(existing);
 				} else {
@@ -1771,7 +1786,9 @@ void openProperties(void *, calldata_t *cd)
 	obs_source_t *source = (obs_source_t *)calldata_ptr(cd, "source");
 	bool handled = false;
 	obs_source_type type = source ? obs_source_get_type(source) : OBS_SOURCE_TYPE_SCENE;
-	if (source && (type == OBS_SOURCE_TYPE_INPUT || type == OBS_SOURCE_TYPE_TRANSITION)) {
+	/* 03/12: também os efeitos de som (filtros), que agora se ajustam pela janela Som */
+	if (source &&
+	    (type == OBS_SOURCE_TYPE_INPUT || type == OBS_SOURCE_TYPE_TRANSITION || type == OBS_SOURCE_TYPE_FILTER)) {
 		if (propertiesWindow) {
 			propertiesWindow->close();
 		}

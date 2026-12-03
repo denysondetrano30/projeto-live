@@ -16,6 +16,7 @@
 
 #include <windows.h>
 
+#include <cctype>
 #include <cstdio>
 #include <cstring>
 #include <mutex>
@@ -319,7 +320,14 @@ int pl_som_placa_ligar(const char *driver)
 		return 0;
 	}
 	std::vector<std::string> entradas = entradasDa(primeira);
-	size_t total = entradas.empty() ? 1 : entradas.size();
+	if (entradas.empty()) {
+		/* 03/12: o driver não abriu (instalado com o live aberto, placa fora do cabo ou presa em outro
+		 * programa) — melhor avisar do que criar um canal mudo */
+		blog(LOG_WARNING, "[somun som] a placa %s não abriu (nenhuma entrada)", driver);
+		obs_source_release(primeira);
+		return 0;
+	}
+	size_t total = entradas.size();
 
 	Placa p;
 	p.driver = driver;
@@ -381,23 +389,37 @@ bool pl_som_placa_ligada_nome(size_t i, char *driver, size_t tam)
 
 void pl_som_nome_curto(const char *driver, char *curto, size_t tam)
 {
+	/* 03/12: tira só palavras inteiras ("ASIO", "Driver", versão "v2"), para "ASIO4ALL v2" virar "ASIO4ALL"
+	 * e "UMC ASIO Driver" virar "UMC" */
 	std::string s = driver ? driver : "";
-	for (const char *tirar : {"ASIO", "Asio", "asio", "Driver", "driver", "(", ")"}) {
-		size_t pos;
-		while ((pos = s.find(tirar)) != std::string::npos) {
-			s.erase(pos, strlen(tirar));
+	for (char &ch : s) {
+		if (ch == '(' || ch == ')') {
+			ch = ' ';
 		}
 	}
-	/* espaços sobrando */
+	s += ' ';
 	std::string limpo;
+	std::string palavra;
 	for (char ch : s) {
-		if (ch == ' ' && (limpo.empty() || limpo.back() == ' ')) {
+		if (ch != ' ') {
+			palavra.push_back(ch);
 			continue;
 		}
-		limpo.push_back(ch);
-	}
-	while (!limpo.empty() && limpo.back() == ' ') {
-		limpo.pop_back();
+		if (palavra.empty()) {
+			continue;
+		}
+		std::string m;
+		for (char c : palavra) {
+			m.push_back((char)tolower((unsigned char)c));
+		}
+		bool versao = m.size() >= 2 && m[0] == 'v' && isdigit((unsigned char)m[1]);
+		if (m != "asio" && m != "driver" && !versao) {
+			if (!limpo.empty()) {
+				limpo.push_back(' ');
+			}
+			limpo += palavra;
+		}
+		palavra.clear();
 	}
 	snprintf(curto, tam, "%s", limpo.empty() ? (driver ? driver : "") : limpo.c_str());
 }

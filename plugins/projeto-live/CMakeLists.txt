@@ -26,6 +26,8 @@ target_sources(
     color-mode.h
     director-dock.cpp
     director-dock.h
+    efeitos-canal.cpp
+    efeitos-canal.h
     janela-som.cpp
     janela-som.h
     mesa-teste.cpp
