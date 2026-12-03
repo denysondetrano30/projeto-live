@@ -14,6 +14,8 @@
 #include <obs-module.h>
 #include <util/platform.h>
 
+#include <windows.h>
+
 #include <cstdio>
 #include <cstring>
 #include <mutex>
@@ -238,40 +240,59 @@ void pl_som_salvar(void)
 	obs_data_release(dados);
 }
 
-size_t pl_som_placas_total(void)
+/* 03/12: a lista vem direto do Windows (HKLM\SOFTWARE\ASIO), do mesmo jeito que o win-asio monta a
+ * dele (nome = "Description" ou o nome da chave). Pedir a lista pelo tipo da fonte
+ * (obs_get_source_properties) derrubava o programa: o aviso de troca de placa do win-asio usa a fonte, que
+ * não existe nesse caso. */
+static std::vector<std::string> placasDoWindows()
 {
-	obs_properties_t *props = obs_get_source_properties(ASIO_ID);
-	obs_property_t *p = props ? obs_properties_get(props, "device_name") : nullptr;
-	size_t n = 0;
-	if (p) {
-		for (size_t i = 0; i < obs_property_list_item_count(p); i++) {
-			const char *v = obs_property_list_item_string(p, i);
-			if (v && *v) {
-				n++;
+	static const char *ignorar[] = {"ASIO DirectX Full Duplex", "ASIO Multimedia Driver", "Realtek ASIO"};
+	std::vector<std::string> nomes;
+	HKEY raiz = nullptr;
+	if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, "SOFTWARE\\ASIO", 0, KEY_READ, &raiz) != ERROR_SUCCESS) {
+		return nomes;
+	}
+	for (DWORD i = 0;; i++) {
+		char chave[256];
+		DWORD tam = sizeof(chave);
+		if (RegEnumKeyExA(raiz, i, chave, &tam, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS) {
+			break;
+		}
+		std::string nome = chave;
+		wchar_t desc[256];
+		DWORD bytes = sizeof(desc);
+		if (RegGetValueW(raiz, std::wstring(chave, chave + strlen(chave)).c_str(), L"Description",
+				 RRF_RT_REG_SZ, nullptr, desc, &bytes) == ERROR_SUCCESS) {
+			char utf8[512];
+			if (WideCharToMultiByte(CP_UTF8, 0, desc, -1, utf8, sizeof(utf8), nullptr, nullptr) > 0) {
+				nome = utf8;
 			}
 		}
+		bool fora = false;
+		for (const char *x : ignorar) {
+			fora = fora || nome == x;
+		}
+		if (!fora) {
+			nomes.push_back(nome);
+		}
 	}
-	obs_properties_destroy(props);
-	return n;
+	RegCloseKey(raiz);
+	return nomes;
+}
+
+size_t pl_som_placas_total(void)
+{
+	return placasDoWindows().size();
 }
 
 bool pl_som_placa_nome(size_t i, char *nome, size_t tam)
 {
-	obs_properties_t *props = obs_get_source_properties(ASIO_ID);
-	obs_property_t *p = props ? obs_properties_get(props, "device_name") : nullptr;
-	bool achou = false;
-	size_t k = 0;
-	if (p) {
-		for (size_t j = 0; j < obs_property_list_item_count(p) && !achou; j++) {
-			const char *v = obs_property_list_item_string(p, j);
-			if (v && *v && k++ == i) {
-				snprintf(nome, tam, "%s", v);
-				achou = true;
-			}
-		}
+	std::vector<std::string> nomes = placasDoWindows();
+	if (i >= nomes.size()) {
+		return false;
 	}
-	obs_properties_destroy(props);
-	return achou;
+	snprintf(nome, tam, "%s", nomes[i].c_str());
+	return true;
 }
 
 int pl_som_placa_ligar(const char *driver)
