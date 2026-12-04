@@ -1408,6 +1408,9 @@ typedef void (*obs_monitoring_mix_cb)(void *param, struct audio_data *frames);
 EXPORT bool obs_monitoring_mix_connect(obs_monitoring_mix_cb callback, void *param);
 EXPORT void obs_monitoring_mix_disconnect(obs_monitoring_mix_cb callback, void *param);
 
+/* somun (04/12): o aparelho escolhido para o fone está preso por outro programa (o fone fica mudo) */
+EXPORT bool obs_audio_monitoring_device_busy(void);
+
 OBS_DEPRECATED EXPORT void obs_source_set_monitoring_type(obs_source_t *source, enum obs_monitoring_type type);
 OBS_DEPRECATED EXPORT enum obs_monitoring_type obs_source_get_monitoring_type(const obs_source_t *source);
 

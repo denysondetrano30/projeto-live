@@ -197,8 +197,13 @@ static bool audio_monitor_init_wasapi(struct audio_monitor *monitor)
 	hr = monitor->client->lpVtbl->Initialize(monitor->client, AUDCLNT_SHAREMODE_SHARED, 0, 10000000, 0, wfex, NULL);
 	if (FAILED(hr)) {
 		warn("%s: Failed to initialize: %08lX", __FUNCTION__, hr);
+		/* somun (04/12): preso por outro programa (ex.: a placa aberta no ASIO4ALL) — a janela Som avisa */
+		if (hr == AUDCLNT_E_DEVICE_IN_USE) {
+			obs->audio.monitoring_device_busy = true;
+		}
 		goto fail;
 	}
+	obs->audio.monitoring_device_busy = false;
 
 	/* ------------------------------------------ *
 	 * Init resampler                             */

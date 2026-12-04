@@ -34,6 +34,9 @@
 #include <util/platform.h>
 
 #include <QCheckBox>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QSpinBox>
 #include <QComboBox>
 #include <QFrame>
 #include <QHBoxLayout>
@@ -424,6 +427,56 @@ public:
 			[this](const QPoint &pos) { uprightMenu(pos); });
 	}
 
+	/* 04/12: apertar para falar / calar deste canal, com o tempo de soltar */
+	void apertarParaFalar()
+	{
+		obs_source_t *target = obs_weak_source_get_source(source);
+		if (!target) {
+			return;
+		}
+		QDialog dialogo(this);
+		dialogo.setWindowTitle(QString::fromUtf8(obs_module_text("Settings.PushTitle")));
+		auto *col = new QVBoxLayout(&dialogo);
+		auto *dica = new QLabel(QString::fromUtf8(obs_module_text("Settings.PushHint")), &dialogo);
+		dica->setWordWrap(true);
+		dica->setStyleSheet(QString("color: %1;").arg(SOMUN_GRAY));
+		col->addWidget(dica);
+		auto linha = [&](const char *texto, bool ligado, int atraso, QCheckBox *&caixa, QSpinBox *&tempo) {
+			auto *row = new QHBoxLayout();
+			caixa = new QCheckBox(QString::fromUtf8(obs_module_text(texto)), &dialogo);
+			caixa->setChecked(ligado);
+			tempo = new QSpinBox(&dialogo);
+			tempo->setRange(0, 10000);
+			tempo->setSingleStep(100);
+			tempo->setSuffix(QStringLiteral(" ms"));
+			tempo->setPrefix(QString::fromUtf8(obs_module_text("Settings.PushDelay")) + " ");
+			tempo->setValue(atraso);
+			row->addWidget(caixa);
+			row->addWidget(tempo);
+			row->addStretch(1);
+			col->addLayout(row);
+		};
+		QCheckBox *falar, *calar;
+		QSpinBox *tempoFalar, *tempoCalar;
+		linha("Settings.PushTalk", obs_source_push_to_talk_enabled(target),
+		      (int)obs_source_get_push_to_talk_delay(target), falar, tempoFalar);
+		linha("Settings.PushMute", obs_source_push_to_mute_enabled(target),
+		      (int)obs_source_get_push_to_mute_delay(target), calar, tempoCalar);
+		auto *botoes = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialogo);
+		connect(botoes, &QDialogButtonBox::accepted, &dialogo, &QDialog::accept);
+		connect(botoes, &QDialogButtonBox::rejected, &dialogo, &QDialog::reject);
+		col->addWidget(botoes);
+		if (dialogo.exec() == QDialog::Accepted) {
+			obs_source_enable_push_to_talk(target, falar->isChecked());
+			obs_source_set_push_to_talk_delay(target, (uint64_t)tempoFalar->value());
+			obs_source_enable_push_to_mute(target, calar->isChecked());
+			obs_source_set_push_to_mute_delay(target, (uint64_t)tempoCalar->value());
+			pl_som_salvar();
+			obs_frontend_save();
+		}
+		obs_source_release(target);
+	}
+
 	/* 03/12, janela Som: trocar o nome do canal (ex.: "UMC · 1" vira "Pastor") */
 	void renomear()
 	{
@@ -476,6 +529,8 @@ public:
 			inScene->setChecked(scenePlay->isChecked());
 			inScene->setToolTip(QString::fromUtf8(obs_module_text("Audio.InScene.Tip")));
 		}
+		/* 04/12: apertar para falar / calar (veio das Configurações › Som do computador) */
+		QAction *push = menu.addAction(QString::fromUtf8(obs_module_text("Som.PushMenu")));
 		menu.addSeparator();
 		QAction *filters = menu.addAction(QString::fromUtf8(obs_module_text("AudioFilters.Menu")));
 		QAction *advanced = menu.addAction(QString::fromUtf8(obs_module_text("AudioFilters.AdvancedMenu")));
@@ -484,7 +539,9 @@ public:
 		if (!chosen) {
 			return;
 		}
-		if (chosen == muteAction) {
+		if (chosen == push) {
+			apertarParaFalar();
+		} else if (chosen == muteAction) {
 			toggleMute();
 		} else if (chosen == listen) {
 			setListening(listen->isChecked());
@@ -1023,6 +1080,15 @@ private:
 		if (++ticks % 5 == 0) {
 			rebuild();
 			checkDevice();
+			/* 04/12: o fone escolhido está preso por outro programa (ex.: a placa no ASIO4ALL) */
+			QString preso = QString::fromUtf8(obs_module_text("Som.Mix.Busy"));
+			if (pl_mix_fone_preso()) {
+				if (warning->text() != preso) {
+					warning->setText(preso);
+				}
+			} else if (warning->text() == preso) {
+				warning->clear();
+			}
 		}
 		for (auto &entry : cards) {
 			if (entry->isVisible()) {

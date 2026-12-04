@@ -45,6 +45,8 @@ int pl_mix_placa_saidas(const char *driver);
 void pl_mix_fone_saida_texto(char *texto, size_t tam);
 /* atraso do fone em ms (só pela placa; -1 = não sabe) */
 int pl_mix_atraso_fone_ms(void);
+/* 04/12: o aparelho do Windows escolhido para o fone está preso por outro programa (fone mudo) */
+bool pl_mix_fone_preso(void);
 
 #ifdef __cplusplus
 }

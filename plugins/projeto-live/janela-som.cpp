@@ -14,7 +14,9 @@
 #include "somun-mixes.h"
 #include "somun-style.h"
 
+#include <obs-frontend-api.h>
 #include <obs-module.h>
+#include <util/config-file.h>
 
 #include <QAbstractItemView>
 #include <QComboBox>
@@ -46,6 +48,126 @@ namespace {
 QString msg(const char *key)
 {
 	return QString::fromUtf8(obs_module_text(key));
+}
+
+/* ---- os aparelhos do computador (04/12: vieram das Configurações › Som do computador) ---- */
+
+#ifdef _WIN32
+const char *const ID_COMPUTADOR = "wasapi_output_capture";
+const char *const ID_MICROFONE = "wasapi_input_capture";
+#elif defined(__APPLE__)
+const char *const ID_COMPUTADOR = "coreaudio_output_capture";
+const char *const ID_MICROFONE = "coreaudio_input_capture";
+#else
+const char *const ID_COMPUTADOR = "pulse_output_capture";
+const char *const ID_MICROFONE = "pulse_input_capture";
+#endif
+
+/* canais: 1–2 som do computador, 3–6 microfones */
+bool ehComputador(int canal)
+{
+	return canal <= 2;
+}
+
+const char *idDoCanal(int canal)
+{
+	return ehComputador(canal) ? ID_COMPUTADOR : ID_MICROFONE;
+}
+
+/* nome e id de cada aparelho do Windows de um tipo */
+std::vector<std::pair<QString, QString>> aparelhosDoTipo(const char *id)
+{
+	std::vector<std::pair<QString, QString>> lista;
+	obs_properties_t *props = obs_get_source_properties(id);
+	obs_property_t *p = props ? obs_properties_get(props, "device_id") : nullptr;
+	size_t n = p ? obs_property_list_item_count(p) : 0;
+	for (size_t i = 0; i < n; i++) {
+		const char *dev = obs_property_list_item_string(p, i);
+		const char *nome = obs_property_list_item_name(p, i);
+		if (dev && *dev) {
+			lista.emplace_back(QString::fromUtf8(nome ? nome : dev), QString::fromUtf8(dev));
+		}
+	}
+	obs_properties_destroy(props);
+	return lista;
+}
+
+QString aparelhoDoCanal(int canal)
+{
+	obs_source_t *f = obs_get_output_source(canal);
+	QString dev;
+	if (f) {
+		obs_data_t *s = obs_source_get_settings(f);
+		dev = QString::fromUtf8(obs_data_get_string(s, "device_id"));
+		obs_data_release(s);
+		obs_source_release(f);
+	}
+	return dev;
+}
+
+QString nomeDoCanal(int canal)
+{
+	if (ehComputador(canal)) {
+		return canal == 1 ? msg("Settings.SoundDesktopName") : msg("Settings.SoundDesktop2");
+	}
+	int numero = 1;
+	for (int c = 3; c < canal; c++) {
+		obs_source_t *f = obs_get_output_source(c);
+		numero += f ? 1 : 0;
+		obs_source_release(f);
+	}
+	return numero == 1 ? msg("Settings.SoundMicName") : msg("Settings.SoundMicN").arg(numero);
+}
+
+/* põe o aparelho no canal (troca o da entrada que já existe ou cria uma), ou tira com dev vazio */
+void porAparelho(int canal, const QString &dev)
+{
+	const char *id = idDoCanal(canal);
+	obs_source_t *f = obs_get_output_source(canal);
+	if (dev.isEmpty()) {
+		if (f) {
+			obs_set_output_source(canal, nullptr);
+		}
+	} else if (f && strcmp(obs_source_get_unversioned_id(f), id) == 0) {
+		obs_data_t *s = obs_data_create();
+		obs_data_set_string(s, "device_id", dev.toUtf8().constData());
+		obs_source_update(f, s);
+		obs_data_release(s);
+	} else {
+		std::string base = nomeDoCanal(canal).toStdString();
+		std::string nome = base;
+		for (int n = 2;; n++) {
+			obs_source_t *igual = obs_get_source_by_name(nome.c_str());
+			if (!igual) {
+				break;
+			}
+			obs_source_release(igual);
+			nome = base + " " + std::to_string(n);
+		}
+		obs_data_t *s = obs_data_create();
+		obs_data_set_string(s, "device_id", dev.toUtf8().constData());
+		obs_source_t *nova = obs_source_create(id, nome.c_str(), s, nullptr);
+		obs_data_release(s);
+		if (nova) {
+			obs_set_output_source(canal, nova);
+			obs_source_release(nova);
+		}
+	}
+	obs_source_release(f);
+	obs_frontend_save();
+}
+
+int canalLivre(bool computador)
+{
+	for (int c = computador ? 1 : 3; c <= (computador ? 2 : 6); c++) {
+		obs_source_t *f = obs_get_output_source(c);
+		bool usado = f != nullptr;
+		obs_source_release(f);
+		if (!usado) {
+			return c;
+		}
+	}
+	return -1;
 }
 
 /* ---- a coluna das misturas (etapa 3, 03/12): Transmissão e Fone ---- */
@@ -219,8 +341,14 @@ public:
 		connect(mais, &QPushButton::clicked, this, [this, mais]() { menuAparelho(mais); });
 		topo->addWidget(mais);
 		topo->addStretch(1);
-		taxa = new QLabel(this);
-		taxa->setStyleSheet(QString("color: %1;").arg(SOMUN_GRAY));
+		/* 04/12: a taxa abre a qualidade do som (veio das Configurações) */
+		taxa = new QPushButton(this);
+		taxa->setAutoDefault(false);
+		taxa->setToolTip(msg("Settings.SoundQuality"));
+		taxa->setStyleSheet(QString("QPushButton { background: transparent; border: none; color: %1; }"
+					    "QPushButton:hover { color: %2; }")
+					    .arg(QString(SOMUN_GRAY), QString(SOMUN_TEXT)));
+		connect(taxa, &QPushButton::clicked, this, [this]() { menuQualidade(); });
 		topo->addWidget(taxa);
 		outer->addLayout(topo);
 
@@ -329,7 +457,12 @@ private:
 	void atualizarTopo()
 	{
 		int hz = pl_som_taxa();
-		taxa->setText(hz > 0 ? msg("Som.Rate").arg(QString::number(hz / 1000.0, 'f', hz % 1000 ? 1 : 0)) : "");
+		QString textoTaxa = hz > 0 ? msg("Som.Rate").arg(QString::number(hz / 1000.0, 'f', hz % 1000 ? 1 : 0)) +
+						     QString::fromUtf8(" ▾")
+					   : QString();
+		if (taxa->text() != textoTaxa) {
+			taxa->setText(textoTaxa);
+		}
 
 		/* os aparelhos: placas ligadas + som do computador + microfone (se tiver) */
 		std::vector<std::pair<QString, QString>> lista; /* texto, driver da placa ("" = não é placa) */
@@ -341,20 +474,13 @@ private:
 				lista.emplace_back(QString::fromUtf8(curto), QString::fromUtf8(driver));
 			}
 		}
-		bool computador = false;
-		bool microfone = false;
+		/* 04/12: cada aparelho do computador é um botão (clique troca o aparelho ou tira) */
 		for (int ch = 1; ch <= 6; ch++) {
 			obs_source_t *f = obs_get_output_source(ch);
 			if (f) {
-				(ch <= 2 ? computador : microfone) = true;
+				lista.emplace_back(nomeDoCanal(ch), QString("#%1").arg(ch));
 				obs_source_release(f);
 			}
-		}
-		if (computador) {
-			lista.emplace_back(msg("Som.FromComputer"), QString());
-		}
-		if (microfone) {
-			lista.emplace_back(msg("Som.FromMic"), QString());
 		}
 
 		QStringList agora;
@@ -372,7 +498,11 @@ private:
 		for (auto &a : lista) {
 			QPushButton *b = chip(a.first);
 			QString driver = a.second;
-			if (!driver.isEmpty()) {
+			if (driver.startsWith("#")) {
+				int canal = driver.mid(1).toInt();
+				b->setToolTip(msg("Som.DeviceTip"));
+				connect(b, &QPushButton::clicked, this, [this, b, canal]() { menuDoCanal(b, canal); });
+			} else if (!driver.isEmpty()) {
 				b->setToolTip(msg("Som.CardTip"));
 				connect(b, &QPushButton::clicked, this, [this, b, driver]() {
 					QMenu menu(this);
@@ -421,10 +551,112 @@ private:
 				atualizarTopo();
 			});
 		}
+		/* 04/12: som do computador e microfones (vieram das Configurações) */
+		for (bool computador : {true, false}) {
+			QMenu *sub = menu.addMenu(msg(computador ? "Som.AddComputer" : "Som.AddMicDevice"));
+			int canal = canalLivre(computador);
+			if (canal < 0) {
+				sub->addAction(msg("Som.NoFreeChannel"))->setEnabled(false);
+				continue;
+			}
+			for (auto &a : aparelhosDoTipo(computador ? ID_COMPUTADOR : ID_MICROFONE)) {
+				QString dev = a.second;
+				connect(sub->addAction(a.first), &QAction::triggered, this, [this, canal, dev]() {
+					porAparelho(canal, dev);
+					mostrados.clear();
+					atualizarTopo();
+				});
+			}
+			if (sub->isEmpty()) {
+				sub->addAction(msg("Som.NoDevice"))->setEnabled(false);
+			}
+		}
+		menu.addSeparator();
 		QAction *mic = menu.addAction(msg("Som.AddMic"));
 		connect(mic, &QAction::triggered, this, []() { pl_audio_wizard_open(); });
 		menu.exec(botao->mapToGlobal(QPoint(0, botao->height())));
 	}
+
+	/* um aparelho do computador: trocar por outro ou tirar */
+	void menuDoCanal(QPushButton *b, int canal)
+	{
+		QMenu menu(this);
+		QString atual = aparelhoDoCanal(canal);
+		for (auto &a : aparelhosDoTipo(idDoCanal(canal))) {
+			QAction *acao = menu.addAction(a.first);
+			acao->setCheckable(true);
+			acao->setChecked(a.second == atual);
+			QString dev = a.second;
+			connect(acao, &QAction::triggered, this, [canal, dev]() { porAparelho(canal, dev); });
+		}
+		menu.addSeparator();
+		QAction *tirar = menu.addAction(msg("Som.RemoveDevice"));
+		connect(tirar, &QAction::triggered, this, [this, canal]() {
+			porAparelho(canal, QString());
+			mostrados.clear();
+			atualizarTopo();
+		});
+		menu.exec(b->mapToGlobal(QPoint(0, b->height())));
+	}
+
+	/* a qualidade do som (vale depois de fechar e abrir o live) */
+	void menuQualidade()
+	{
+		config_t *perfil = obs_frontend_get_profile_config();
+		config_t *usuario = obs_frontend_get_user_config();
+		config_t *app = obs_frontend_get_app_config();
+		QMenu menu(this);
+		auto escolha = [&](QMenu *sub, config_t *cfg, const char *chave, const QString &texto,
+				   const QString &valor) {
+			QAction *a = sub->addAction(texto);
+			a->setCheckable(true);
+			const char *agora = cfg ? config_get_string(cfg, "Audio", chave) : nullptr;
+			a->setChecked(agora && valor == QString::fromUtf8(agora));
+			std::string k = chave;
+			connect(a, &QAction::triggered, this, [this, cfg, k, valor]() {
+				if (cfg) {
+					config_set_string(cfg, "Audio", k.c_str(), valor.toUtf8().constData());
+					config_save_safe(cfg, "tmp", nullptr);
+					avisarReabrir();
+				}
+			});
+		};
+		QMenu *taxaMenu = menu.addMenu(msg("Settings.SampleRate"));
+		escolha(taxaMenu, perfil, "SampleRate", QStringLiteral("48 kHz — ") + msg("Settings.Usual"),
+			QStringLiteral("48000"));
+		escolha(taxaMenu, perfil, "SampleRate", QStringLiteral("44,1 kHz"), QStringLiteral("44100"));
+		QMenu *canais = menu.addMenu(msg("Settings.Channels"));
+		escolha(canais, perfil, "ChannelSetup", msg("Settings.Stereo"), QStringLiteral("Stereo"));
+		escolha(canais, perfil, "ChannelSetup", msg("Settings.Mono"), QStringLiteral("Mono"));
+		for (const char *c : {"2.1", "4.0", "4.1", "5.1", "7.1"}) {
+			escolha(canais, perfil, "ChannelSetup", QString::fromUtf8(c), QString::fromUtf8(c));
+		}
+		menu.addSeparator();
+		auto liga = [&](config_t *cfg, const char *chave, const char *texto, const char *dica) {
+			QAction *a = menu.addAction(msg(texto));
+			a->setCheckable(true);
+			a->setToolTip(msg(dica));
+			a->setChecked(cfg && config_get_bool(cfg, "Audio", chave));
+			std::string k = chave;
+			connect(a, &QAction::toggled, this, [this, cfg, k](bool on) {
+				if (cfg) {
+					config_set_bool(cfg, "Audio", k.c_str(), on);
+					config_save_safe(cfg, "tmp", nullptr);
+					avisarReabrir();
+				}
+			});
+		};
+		liga(usuario, "LowLatencyAudioBuffering", "Settings.LowLatencyAudio", "Settings.LowLatencyAudioHint");
+#ifdef _WIN32
+		liga(app, "DisableAudioDucking", "Settings.NoDucking", "Settings.NoDuckingHint");
+#else
+		(void)app;
+#endif
+		menu.setToolTipsVisible(true);
+		menu.exec(taxa->mapToGlobal(QPoint(0, taxa->height())));
+	}
+
+	void avisarReabrir() { QMessageBox::information(this, msg("Som.Title"), msg("Settings.RestartNow")); }
 
 	/* as saídas do fone: aparelhos do Windows e, para cada placa ligada, os pares de saídas */
 	void atualizarMisturas()
@@ -488,12 +720,17 @@ private:
 		}
 
 		int ms = pl_mix_atraso_fone_ms();
-		QString t = !pl_mix_fone_pela_placa() ? msg("Som.Mix.DelayWindows")
-			    : ms < 0                  ? QString()
-						      : msg("Som.Mix.Delay").arg(ms);
-		atraso->setText(t);
-		/* vermelho só quando passa da meta (15 ms): é "atrasado" */
-		atraso->setStyleSheet(QString("color: %1; font-size: 11px;").arg(ms > 15 ? SOMUN_RED : SOMUN_GRAY));
+		bool preso = pl_mix_fone_preso();
+		QString t = preso                       ? msg("Som.Mix.Busy")
+			    : !pl_mix_fone_pela_placa() ? msg("Som.Mix.DelayWindows")
+			    : ms < 0                    ? QString()
+							: msg("Som.Mix.Delay").arg(ms);
+		if (atraso->text() != t) {
+			atraso->setText(t);
+		}
+		/* vermelho para erro (preso) e para atraso acima da meta (15 ms) */
+		atraso->setStyleSheet(
+			QString("color: %1; font-size: 11px;").arg(preso || ms > 15 ? SOMUN_RED : SOMUN_GRAY));
 	}
 
 	void escolherSaida(int i)
@@ -515,7 +752,7 @@ private:
 	}
 
 	QHBoxLayout *aparelhos = nullptr;
-	QLabel *taxa = nullptr;
+	QPushButton *taxa = nullptr;
 	QStringList mostrados;
 	Mistura *transmissao = nullptr;
 	Mistura *foneMix = nullptr;

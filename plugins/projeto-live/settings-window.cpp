@@ -3,7 +3,7 @@
  *
  * O ⋯ › Configurações abria a janela do OBS (8 abas). Decisões dela (01/12):
  *  - entram só Imagem, Som do computador, Teclas de atalho e Geral (transmissão e gravação já moram
- *    em "Transmitir e gravar");
+ *    em "Transmitir e gravar"); 04/12: "Som do computador" saiu — tudo dele foi para a janela Som;
  *  - lista das partes à esquerda (como a janela antiga), uma parte por vez;
  *  - um link "Ajustes avançados" no pé abria a janela antiga (provisório).
  * 02/12 (direção nova dela): a nossa janela tem TODAS as funções da antiga, sem link para ela. Cada
@@ -199,13 +199,16 @@ QPushButton *segment(const QString &text, int index, int count, QWidget *parent)
 	b->setCheckable(true);
 	b->setMinimumHeight(46);
 	QString corners = index == 0 ? QStringLiteral("border-top-left-radius:8px;border-bottom-left-radius:8px;")
-			  : index == count - 1 ? QStringLiteral("border-top-right-radius:8px;border-bottom-right-radius:8px;")
-					       : QString();
-	b->setStyleSheet(QStringLiteral("QPushButton{background:#232323;color:#F2F2F2;border:1px solid #3A3A3A;border-radius:0;%1padding:4px 6px;}"
-					"QPushButton:checked{background:#FFFFFF;color:#141414;}"
-					"QPushButton:disabled{color:#8C8C8C;}"
-					"QPushButton:checked:disabled{background:#A8A8A8;color:#141414;}")
-				 .arg(corners));
+			  : index == count - 1
+				  ? QStringLiteral("border-top-right-radius:8px;border-bottom-right-radius:8px;")
+				  : QString();
+	b->setStyleSheet(
+		QStringLiteral(
+			"QPushButton{background:#232323;color:#F2F2F2;border:1px solid #3A3A3A;border-radius:0;%1padding:4px 6px;}"
+			"QPushButton:checked{background:#FFFFFF;color:#141414;}"
+			"QPushButton:disabled{color:#8C8C8C;}"
+			"QPushButton:checked:disabled{background:#A8A8A8;color:#141414;}")
+			.arg(corners));
 	return b;
 }
 
@@ -697,7 +700,7 @@ public:
 		middle->addWidget(pages, 1);
 
 		addPage(msg("Settings.Image"), buildImage());
-		addPage(msg("Settings.Sound"), buildSound());
+		/* 04/12: "Som do computador" saiu (decisão dela de 02/12): tudo dele está na janela Som */
 		addPage(msg("Settings.Keys"), buildKeys());
 		addPage(msg("Settings.General"), buildGeneral());
 		connect(parts, &QListWidget::currentRowChanged, pages, &QStackedWidget::setCurrentIndex);
@@ -715,9 +718,10 @@ public:
 		auto *cancel = new QPushButton(msg("Settings.Cancel"), this);
 		auto *save = new QPushButton(msg("Settings.Save"), this);
 		save->setDefault(true);
-		save->setStyleSheet(QStringLiteral("QPushButton { background: #FFFFFF; color: #141414; border: none; border-radius: 6px;"
-						   " font-weight: 600; padding: 6px 14px; }"
-						   "QPushButton:hover { background: #E6E6E6; }"));
+		save->setStyleSheet(QStringLiteral(
+			"QPushButton { background: #FFFFFF; color: #141414; border: none; border-radius: 6px;"
+			" font-weight: 600; padding: 6px 14px; }"
+			"QPushButton:hover { background: #E6E6E6; }"));
 		foot->addWidget(cancel);
 		foot->addWidget(save);
 		outer->addLayout(foot);
@@ -803,8 +807,9 @@ private:
 		toggle->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
 		toggle->setArrowType(Qt::RightArrow);
 		toggle->setCursor(Qt::PointingHandCursor);
-		toggle->setStyleSheet(QStringLiteral("QToolButton { border: none; color: #A8A8A8; font-weight: 600; padding: 4px 0; }"
-						     "QToolButton:hover { color: #FFFFFF; }"));
+		toggle->setStyleSheet(
+			QStringLiteral("QToolButton { border: none; color: #A8A8A8; font-weight: 600; padding: 4px 0; }"
+				       "QToolButton:hover { color: #FFFFFF; }"));
 		layout->addWidget(toggle);
 		auto *box = new QWidget(page);
 		auto *inner = new QVBoxLayout(box);
@@ -879,7 +884,8 @@ private:
 		addOption([combo, shown]() { return combo->currentData().toString() != shown; },
 			  [combo, where, section, key]() {
 				  if (config_t *c = configOf(where)) {
-					  config_set_string(c, section, key, combo->currentData().toString().toUtf8().constData());
+					  config_set_string(c, section, key,
+							    combo->currentData().toString().toUtf8().constData());
 				  }
 			  },
 			  effect);
@@ -965,7 +971,8 @@ private:
 		more->addWidget(fieldLabel(msg("Settings.OutputSize"), page));
 		outSize = new QComboBox(page);
 		outSize->setEditable(true);
-		for (const char *s : {"1920x1080", "1600x900", "1280x720", "1152x648", "1024x576", "854x480", "640x360"}) {
+		for (const char *s :
+		     {"1920x1080", "1600x900", "1280x720", "1152x648", "1024x576", "854x480", "640x360"}) {
 			outSize->addItem(QString::fromUtf8(s));
 		}
 		startOutSize = sizeText(ovi.output_width, ovi.output_height);
@@ -1002,13 +1009,16 @@ private:
 		fpsCommon = new QComboBox(page);
 		for (const char *f : {"10", "20", "24 NTSC", "25 PAL", "29.97", "30", "48", "50 PAL", "59.94", "60"}) {
 			QString name = QString::fromUtf8(f);
-			fpsCommon->addItem(QString(name).replace(QStringLiteral(" NTSC"), QString()).replace(QStringLiteral(" PAL"), QString()),
+			fpsCommon->addItem(QString(name)
+						   .replace(QStringLiteral(" NTSC"), QString())
+						   .replace(QStringLiteral(" PAL"), QString()),
 					   name);
 		}
 		/* "Outro valor": um número inteiro (50) ou uma fração (30000/1001), como na janela antiga. */
 		fpsCommon->addItem(msg("Settings.FpsCustom"), QStringLiteral("custom"));
 		uint64_t fpsType = profile ? config_get_uint(profile, "Video", "FPSType") : 0;
-		startFps = fpsType == 0 && profile ? QString::fromUtf8(config_get_string(profile, "Video", "FPSCommon")) : QString();
+		startFps = fpsType == 0 && profile ? QString::fromUtf8(config_get_string(profile, "Video", "FPSCommon"))
+						   : QString();
 		if (startFps.isEmpty() || fpsCommon->findData(startFps) < 0) {
 			startFps = QStringLiteral("custom");
 			if (fpsType == 1 && profile) {
@@ -1053,7 +1063,8 @@ private:
 			outSize->setCurrentText(id == 0 ? QStringLiteral("1920x1080") : QStringLiteral("1280x720"));
 		});
 		connect(fpsGroup, &QButtonGroup::idClicked, this, [this](int id) {
-			fpsCommon->setCurrentIndex(fpsCommon->findData(id == 0 ? QStringLiteral("30") : QStringLiteral("60")));
+			fpsCommon->setCurrentIndex(
+				fpsCommon->findData(id == 0 ? QStringLiteral("30") : QStringLiteral("60")));
 		});
 		connect(outSize, &QComboBox::currentTextChanged, this, [syncTop](const QString &) { syncTop(); });
 		connect(fpsCommon, &QComboBox::currentIndexChanged, this, [syncTop](int) { syncTop(); });
@@ -1089,15 +1100,16 @@ private:
 			  {{msg("Settings.RangePartial"), QStringLiteral("Partial")},
 			   {msg("Settings.RangeFull"), QStringLiteral("Full")}},
 			  FX_VIDEO);
-		addNumber(more, page, PROFILE, "Video", "SdrWhiteLevel", "Settings.SdrWhite", 80, 480, QStringLiteral(" nits"),
-			  FX_VIDEO);
+		addNumber(more, page, PROFILE, "Video", "SdrWhiteLevel", "Settings.SdrWhite", 80, 480,
+			  QStringLiteral(" nits"), FX_VIDEO);
 		addNumber(more, page, PROFILE, "Video", "HdrNominalPeakLevel", "Settings.HdrPeak", 400, 10000,
 			  QStringLiteral(" nits"), FX_VIDEO, false, "Settings.HdrHint");
 #ifdef _WIN32
 		more->addSpacing(6);
 		addChoice(more, page, APP, "Video", "Renderer", "Settings.Renderer",
 			  {{QStringLiteral("Direct3D 11 — ") + msg("Settings.Usual"), QStringLiteral("Direct3D 11")},
-			   {QStringLiteral("OpenGL"), QStringLiteral("OpenGL")}},
+			   { QStringLiteral("OpenGL"),
+			     QStringLiteral("OpenGL") }},
 			  FX_RESTART, "Settings.RestartHint");
 #endif
 
@@ -1166,7 +1178,8 @@ private:
 			monitor->addItem(msg("Settings.MonitoringDefault"), QStringLiteral("default"));
 			obs_enum_audio_monitoring_devices(
 				[](void *data, const char *name, const char *id) {
-					static_cast<QComboBox *>(data)->addItem(QString::fromUtf8(name), QString::fromUtf8(id));
+					static_cast<QComboBox *>(data)->addItem(QString::fromUtf8(name),
+										QString::fromUtf8(id));
 					return true;
 				},
 				monitor);
@@ -1177,17 +1190,18 @@ private:
 			QString start = monitor->currentData().toString();
 			more->addWidget(monitor);
 			more->addWidget(hintLabel(msg("Settings.MonitoringHint"), page));
-			addOption([monitor, start]() { return monitor->currentData().toString() != start; },
-				  [monitor]() {
-					  QByteArray name = monitor->currentText().toUtf8();
-					  QByteArray devId = monitor->currentData().toString().toUtf8();
-					  if (config_t *p = obs_frontend_get_profile_config()) {
-						  config_set_string(p, "Audio", "MonitoringDeviceName", name.constData());
-						  config_set_string(p, "Audio", "MonitoringDeviceId", devId.constData());
-					  }
-					  obs_set_audio_monitoring_device(name.constData(), devId.constData());
-				  },
-				  FX_NONE);
+			addOption(
+				[monitor, start]() { return monitor->currentData().toString() != start; },
+				[monitor]() {
+					QByteArray name = monitor->currentText().toUtf8();
+					QByteArray devId = monitor->currentData().toString().toUtf8();
+					if (config_t *p = obs_frontend_get_profile_config()) {
+						config_set_string(p, "Audio", "MonitoringDeviceName", name.constData());
+						config_set_string(p, "Audio", "MonitoringDeviceId", devId.constData());
+					}
+					obs_set_audio_monitoring_device(name.constData(), devId.constData());
+				},
+				FX_NONE);
 		}
 
 		more->addSpacing(6);
@@ -1220,8 +1234,10 @@ private:
 		std::vector<std::string> names;
 		obs_enum_sources(
 			[](void *data, obs_source_t *source) {
-				if ((obs_source_get_output_flags(source) & OBS_SOURCE_AUDIO) && !obs_obj_is_private(source)) {
-					static_cast<std::vector<std::string> *>(data)->emplace_back(obs_source_get_name(source));
+				if ((obs_source_get_output_flags(source) & OBS_SOURCE_AUDIO) &&
+				    !obs_obj_is_private(source)) {
+					static_cast<std::vector<std::string> *>(data)->emplace_back(
+						obs_source_get_name(source));
 				}
 				return true;
 			},
@@ -1303,11 +1319,12 @@ private:
 		QSpinBox *talkSpin, *muteSpin;
 		makeRow("Settings.PushTalk", talkOn, talkDelay, talk, talkSpin);
 		makeRow("Settings.PushMute", muteOn, muteDelay, mute, muteSpin);
-		auto ref = std::shared_ptr<obs_weak_source_t>(weak, [](obs_weak_source_t *w) { obs_weak_source_release(w); });
+		auto ref = std::shared_ptr<obs_weak_source_t>(weak,
+							      [](obs_weak_source_t *w) { obs_weak_source_release(w); });
 		addOption(
 			[=]() {
-				return talk->isChecked() != talkOn || mute->isChecked() != muteOn || talkSpin->value() != talkDelay ||
-				       muteSpin->value() != muteDelay;
+				return talk->isChecked() != talkOn || mute->isChecked() != muteOn ||
+				       talkSpin->value() != talkDelay || muteSpin->value() != muteDelay;
 			},
 			[=]() {
 				obs_source_t *s = obs_weak_source_get_source(ref.get());
@@ -1341,9 +1358,12 @@ private:
 				if (!more) {
 					more = addMore(layout, page);
 					addChoice(more, page, USER, "General", "HotkeyFocusType", "Settings.KeysFocus",
-						  {{msg("Settings.KeysFocusAlways"), QStringLiteral("NeverDisableHotkeys")},
-						   {msg("Settings.KeysFocusOutside"), QStringLiteral("DisableHotkeysInFocus")},
-						   {msg("Settings.KeysFocusInside"), QStringLiteral("DisableHotkeysOutOfFocus")}},
+						  {{msg("Settings.KeysFocusAlways"),
+						    QStringLiteral("NeverDisableHotkeys")},
+						   {msg("Settings.KeysFocusOutside"),
+						    QStringLiteral("DisableHotkeysInFocus")},
+						   {msg("Settings.KeysFocusInside"),
+						    QStringLiteral("DisableHotkeysOutOfFocus")}},
 						  FX_UI);
 				}
 				target = more;
@@ -1360,7 +1380,9 @@ private:
 			auto *button = new KeyButton(page);
 			button->combo = row.combo;
 			button->showCombo();
-			button->onSet = [this, i](const obs_key_combination_t &c) { setKey(i, c); };
+			button->onSet = [this, i](const obs_key_combination_t &c) {
+				setKey(i, c);
+			};
 			keyButtons.push_back(button);
 			line->addWidget(button);
 			target->addLayout(line);
@@ -1431,24 +1453,29 @@ private:
 
 		more->addWidget(sectionTitle(msg("Settings.LiveTitle"), page));
 		addBool(more, page, USER, "BasicWindow", "WarnBeforeStartingStream", "Settings.WarnStart", FX_NONE);
-		addBool(more, page, USER, "BasicWindow", "WarnBeforeStoppingRecord", "Settings.WarnStopRecord", FX_NONE);
+		addBool(more, page, USER, "BasicWindow", "WarnBeforeStoppingRecord", "Settings.WarnStopRecord",
+			FX_NONE);
 		addBool(more, page, USER, "BasicWindow", "RecordWhenStreaming", "Settings.RecordWithStream", FX_NONE);
-		addBool(more, page, USER, "BasicWindow", "KeepRecordingWhenStreamStops", "Settings.KeepRecording", FX_NONE);
+		addBool(more, page, USER, "BasicWindow", "KeepRecordingWhenStreamStops", "Settings.KeepRecording",
+			FX_NONE);
 
 		more->addSpacing(6);
 		more->addWidget(sectionTitle(msg("Settings.PreviewTitle"), page));
-		addBool(more, page, USER, "BasicWindow", "SnappingEnabled", "Settings.Snap", FX_UI, "Settings.SnapHint");
+		addBool(more, page, USER, "BasicWindow", "SnappingEnabled", "Settings.Snap", FX_UI,
+			"Settings.SnapHint");
 		addBool(more, page, USER, "BasicWindow", "ScreenSnapping", "Settings.SnapScreen", FX_UI);
 		addBool(more, page, USER, "BasicWindow", "SourceSnapping", "Settings.SnapSources", FX_UI);
 		addBool(more, page, USER, "BasicWindow", "CenterSnapping", "Settings.SnapCenter", FX_UI);
 		addNumber(more, page, USER, "BasicWindow", "SnapDistance", "Settings.SnapDistance", 0, 100,
 			  QStringLiteral(" px"), FX_UI, true);
-		addBool(more, page, USER, "BasicWindow", "ShowSafeAreas", "Settings.SafeAreas", FX_UI, "Settings.SafeAreasHint");
+		addBool(more, page, USER, "BasicWindow", "ShowSafeAreas", "Settings.SafeAreas", FX_UI,
+			"Settings.SafeAreasHint");
 		addBool(more, page, USER, "BasicWindow", "SpacingHelpersEnabled", "Settings.SpacingHelpers", FX_UI,
 			"Settings.SpacingHelpersHint");
 		addBool(more, page, USER, "BasicWindow", "OverflowHidden", "Settings.OverflowHidden", FX_UI);
 		addBool(more, page, USER, "BasicWindow", "OverflowAlwaysVisible", "Settings.OverflowAlways", FX_UI);
-		addBool(more, page, USER, "BasicWindow", "OverflowSelectionHidden", "Settings.OverflowSelection", FX_UI);
+		addBool(more, page, USER, "BasicWindow", "OverflowSelectionHidden", "Settings.OverflowSelection",
+			FX_UI);
 
 		more->addSpacing(6);
 		more->addWidget(sectionTitle(msg("Settings.ProjectorsTitle"), page));
@@ -1472,7 +1499,8 @@ private:
 			   {msg("Settings.PriorityAbove"), QStringLiteral("AboveNormal")},
 			   {msg("Settings.PriorityHigh"), QStringLiteral("High")},
 			   {msg("Settings.PriorityBelow"), QStringLiteral("BelowNormal")},
-			   {msg("Settings.PriorityIdle"), QStringLiteral("Idle")}},
+			   { msg("Settings.PriorityIdle"),
+			     QStringLiteral("Idle") }},
 			  FX_PRIORITY, "Settings.PriorityHint");
 #endif
 		addBool(more, page, APP, "General", "BrowserHWAccel", "Settings.BrowserAccel", FX_RESTART,
@@ -1558,7 +1586,8 @@ private:
 		QString wantMic = mic->currentData().toString();
 		if (wantMic != startMic) {
 			int channel = firstMicChannel();
-			setDevice(channel > 0 ? channel : FIRST_MIC_CHANNEL, MIC_ID, wantMic, msg("Settings.SoundMicName"));
+			setDevice(channel > 0 ? channel : FIRST_MIC_CHANNEL, MIC_ID, wantMic,
+				  msg("Settings.SoundMicName"));
 		}
 
 		/* Teclas */
@@ -1602,7 +1631,8 @@ private:
 
 		if (videoChanged) {
 			obs_frontend_reset_video();
-			blog(LOG_INFO, "[projeto-live] configurações: imagem %s, quadros %s", wantSize.toUtf8().constData(),
+			blog(LOG_INFO, "[projeto-live] configurações: imagem %s, quadros %s",
+			     wantSize.toUtf8().constData(),
 			     wantFps.isEmpty() ? "(como estava)" : wantFps.toUtf8().constData());
 		}
 		if (effects & FX_UI) {

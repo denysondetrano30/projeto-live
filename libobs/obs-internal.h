@@ -467,6 +467,8 @@ struct obs_core_audio {
 	struct monitoring_mix_data *monitoring_mix;
 	/* somun (03/12): volume geral do fone */
 	float monitoring_master_volume;
+	/* somun (04/12): o aparelho do fone está preso por outro programa (WASAPI 8889000A) */
+	volatile bool monitoring_device_busy;
 };
 
 /* user sources, output channels, and displays */

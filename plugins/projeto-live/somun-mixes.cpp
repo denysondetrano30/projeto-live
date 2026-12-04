@@ -382,3 +382,8 @@ int pl_mix_atraso_fone_ms(void)
 	double amostras = (double)(a.entrada + a.saida + a.buffer + 256);
 	return (int)std::lround(1000.0 * amostras / a.taxa);
 }
+
+bool pl_mix_fone_preso(void)
+{
+	return !pelaPlaca && obs_audio_monitoring_device_busy();
+}

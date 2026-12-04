@@ -3024,6 +3024,7 @@ bool obs_set_audio_monitoring_device(const char *name, const char *id)
 
 	obs->audio.monitoring_device_name = bstrdup(name);
 	obs->audio.monitoring_device_id = bstrdup(id);
+	obs->audio.monitoring_device_busy = false; /* somun: as escutas vão tentar de novo */
 	pthread_mutex_unlock(&obs->audio.monitoring_mutex);
 
 	obs_reset_audio_monitoring();
@@ -3546,4 +3547,9 @@ void obs_monitoring_mix_disconnect(obs_monitoring_mix_cb callback, void *param)
 	UNUSED_PARAMETER(callback);
 	UNUSED_PARAMETER(param);
 #endif
+}
+
+bool obs_audio_monitoring_device_busy(void)
+{
+	return obs ? obs->audio.monitoring_device_busy : false;
 }
