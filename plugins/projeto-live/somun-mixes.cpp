@@ -58,6 +58,161 @@ std::mutex gruposMutex;
 std::vector<PlGrupo> grupos;
 int grupoSeq = 0;
 
+/* 05/12, pedido 07 etapa 3: a soma de verdade de cada grupo. "tx" é a fonte (privada) que recebe a soma dos
+ * canais depois do fader, tem os efeitos do grupo e vai para a mistura; "fone" é a gêmea só de
+ * monitoramento (soma antes do fader, vezes o volume de cada canal no fone), com cópia dos mesmos efeitos
+ * (decisão dela 04/12: o fone ouve o grupo com o efeito). Ficam nos canais de saída 12–31 (2 por grupo). */
+const char *const SOMA_ID = "somun_grupo_som";
+const int SOMA_PRIMEIRO_CANAL = 12;
+const int SOMA_MAX = 10;
+struct Soma {
+	obs_source_t *tx = nullptr;
+	obs_source_t *fone = nullptr;
+	int canal = 0;
+	std::string espelhado; /* os efeitos do tx (json) da última cópia para o fone */
+};
+std::recursive_mutex somasMutex;
+std::map<std::string, Soma> somas;
+/* os efeitos guardados de cada grupo (json), até a soma dele existir */
+std::map<std::string, std::string> filtrosGuardados;
+int tiquesEspelho = 0;
+
+const char *somaNome(void *)
+{
+	return "Grupo de som (somun)";
+}
+void *somaCriar(obs_data_t *, obs_source_t *)
+{
+	return bzalloc(1);
+}
+void somaDestruir(void *data)
+{
+	bfree(data);
+}
+
+/* os efeitos de uma fonte, como texto (para comparar e guardar) */
+std::string filtrosJson(obs_source_t *f)
+{
+	obs_data_array_t *arr = obs_source_backup_filters(f);
+	obs_data_t *d = obs_data_create();
+	obs_data_set_array(d, "f", arr);
+	std::string s = obs_data_get_json(d);
+	obs_data_release(d);
+	obs_data_array_release(arr);
+	return s;
+}
+
+std::vector<obs_source_t *> filtrosDe(obs_source_t *f)
+{
+	std::vector<obs_source_t *> l;
+	obs_source_enum_filters(
+		f,
+		[](obs_source_t *, obs_source_t *filtro, void *p) {
+			static_cast<std::vector<obs_source_t *> *>(p)->push_back(obs_source_get_ref(filtro));
+		},
+		&l);
+	return l;
+}
+
+/* o fone do grupo leva os mesmos efeitos do tx: ajuste mudou = só atualiza; efeito novo/tirado = copia tudo */
+void espelharFiltros(Soma &s)
+{
+	std::string j = filtrosJson(s.tx);
+	if (j == s.espelhado) {
+		return;
+	}
+	s.espelhado = j;
+	std::vector<obs_source_t *> a = filtrosDe(s.tx);
+	std::vector<obs_source_t *> b = filtrosDe(s.fone);
+	bool mesmo = a.size() == b.size();
+	for (size_t i = 0; mesmo && i < a.size(); i++) {
+		mesmo = strcmp(obs_source_get_id(a[i]), obs_source_get_id(b[i])) == 0 &&
+			strcmp(obs_source_get_name(a[i]), obs_source_get_name(b[i])) == 0;
+	}
+	if (mesmo) {
+		for (size_t i = 0; i < a.size(); i++) {
+			obs_data_t *cfg = obs_source_get_settings(a[i]);
+			obs_source_update(b[i], cfg);
+			obs_data_release(cfg);
+			obs_source_set_enabled(b[i], obs_source_enabled(a[i]));
+		}
+	} else {
+		for (obs_source_t *f : b) {
+			obs_source_filter_remove(s.fone, f);
+		}
+		obs_source_copy_filters(s.fone, s.tx);
+	}
+	for (obs_source_t *f : a) {
+		obs_source_release(f);
+	}
+	for (obs_source_t *f : b) {
+		obs_source_release(f);
+	}
+}
+
+void somaApagar(Soma &s)
+{
+	for (int c : {s.canal, s.canal + 1}) {
+		obs_source_t *atual = obs_get_output_source(c);
+		if (atual == s.tx || atual == s.fone) {
+			obs_set_output_source(c, nullptr);
+		}
+		obs_source_release(atual);
+	}
+	obs_source_release(s.tx);
+	obs_source_release(s.fone);
+	s.tx = s.fone = nullptr;
+}
+
+/* cria a soma de um grupo (com os efeitos guardados) num par de canais de saída livre */
+bool somaCriarPara(const PlGrupo &g, Soma &s)
+{
+	int canal = 0;
+	for (int i = 0; i < SOMA_MAX && !canal; i++) {
+		int c = SOMA_PRIMEIRO_CANAL + 2 * i;
+		bool livre = true;
+		for (auto &kv : somas) {
+			livre = livre && kv.second.canal != c;
+		}
+		obs_source_t *a = obs_get_output_source(c);
+		obs_source_t *b = obs_get_output_source(c + 1);
+		livre = livre && !a && !b;
+		obs_source_release(a);
+		obs_source_release(b);
+		if (livre) {
+			canal = c;
+		}
+	}
+	if (!canal) {
+		return false;
+	}
+	s.canal = canal;
+	s.tx = obs_source_create_private(SOMA_ID, g.nome.c_str(), nullptr);
+	std::string nomeFone = g.nome + " (fone)";
+	s.fone = obs_source_create_private(SOMA_ID, nomeFone.c_str(), nullptr);
+	if (!s.tx || !s.fone) {
+		somaApagar(s);
+		return false;
+	}
+	obs_source_set_monitoring_type(s.tx, OBS_MONITORING_TYPE_NONE);
+	obs_source_set_monitoring_type(s.fone, OBS_MONITORING_TYPE_MONITOR_ONLY);
+	obs_source_set_audio_mixers(s.fone, 0);
+	auto guardado = filtrosGuardados.find(g.id);
+	if (guardado != filtrosGuardados.end()) {
+		obs_data_t *d = obs_data_create_from_json(guardado->second.c_str());
+		obs_data_array_t *arr = d ? obs_data_get_array(d, "f") : nullptr;
+		if (arr) {
+			obs_source_restore_filters(s.tx, arr);
+		}
+		obs_data_array_release(arr);
+		obs_data_release(d);
+	}
+	obs_set_output_source(canal, s.tx);
+	obs_set_output_source(canal + 1, s.fone);
+	espelharFiltros(s);
+	return true;
+}
+
 std::atomic<float> picoTransmissao{-60.0f};
 std::atomic<float> picoFone{-60.0f};
 
@@ -89,6 +244,17 @@ void salvar()
 	obs_data_set_string(d, "windows_id", windowsId.c_str());
 	obs_data_set_double(d, "mesa", mesa);
 	obs_data_set_bool(d, "mesa_muda", mesaMuda);
+	/* etapa 3: os efeitos de cada grupo (antes da trava dos grupos: a mesma ordem de aplicarMesa) */
+	std::map<std::string, std::string> filtros;
+	{
+		std::lock_guard<std::recursive_mutex> travaSomas(somasMutex);
+		for (auto &kv : somas) {
+			if (kv.second.tx) {
+				filtrosGuardados[kv.first] = filtrosJson(kv.second.tx);
+			}
+		}
+		filtros = filtrosGuardados;
+	}
 	{
 		std::lock_guard<std::mutex> lock(gruposMutex);
 		obs_data_set_int(d, "grupo_seq", grupoSeq);
@@ -100,6 +266,11 @@ void salvar()
 			obs_data_set_double(item, "vol", g.vol);
 			obs_data_set_bool(item, "muda", g.muda);
 			obs_data_set_bool(item, "recolhido", g.recolhido);
+			/* etapa 3: os efeitos do grupo */
+			auto fg = filtros.find(g.id);
+			if (fg != filtros.end()) {
+				obs_data_set_string(item, "filtros", fg->second.c_str());
+			}
 			obs_data_array_t *cs = obs_data_array_create();
 			for (const std::string &c : g.canais) {
 				obs_data_t *ci = obs_data_create();
@@ -258,22 +429,41 @@ void aplicarTudo()
  * Etapa 2: quem está num grupo leva também o fader (e o mudo) do grupo. */
 void aplicarMesa()
 {
+	std::lock_guard<std::recursive_mutex> travaSomas(somasMutex);
 	struct Estado {
 		float mul;
 		std::vector<obs_source_t *> globais;
-		std::map<std::string, float> doGrupo;
-		float de(obs_source_t *f) const
+		/* etapa 3: canal do grupo -> a soma do grupo (o fader e o Mesa ficam na soma) */
+		std::map<std::string, Soma *> doGrupo;
+		/* o volume da transmissão e o grupo de um som físico */
+		void aplicar(obs_source_t *f, bool fisico)
 		{
-			auto it = doGrupo.find(obs_source_get_uuid(f));
-			return it == doGrupo.end() ? mul : mul * it->second;
+			Soma *s = nullptr;
+			if (fisico) {
+				auto it = doGrupo.find(obs_source_get_uuid(f));
+				s = it == doGrupo.end() ? nullptr : it->second;
+			}
+			obs_source_set_bus_volume(f, s || !fisico ? 1.0f : mul);
+			obs_source_set_somun_bus(f, s ? s->tx : nullptr, s ? s->fone : nullptr);
 		}
 	} estado;
 	estado.mul = mesaMuda ? 0.0f : mesa;
+	std::vector<std::string> vivos;
 	{
 		std::lock_guard<std::mutex> lock(gruposMutex);
 		for (const PlGrupo &g : grupos) {
+			vivos.push_back(g.id);
+			Soma &s = somas[g.id];
+			if (!s.tx && !somaCriarPara(g, s)) {
+				somas.erase(g.id);
+				continue;
+			}
+			if (g.nome != obs_source_get_name(s.tx)) {
+				obs_source_set_name(s.tx, g.nome.c_str());
+			}
+			obs_source_set_bus_volume(s.tx, g.muda ? 0.0f : estado.mul * g.vol);
 			for (const std::string &c : g.canais) {
-				estado.doGrupo[c] = g.muda ? 0.0f : g.vol;
+				estado.doGrupo[c] = &s;
 			}
 		}
 	}
@@ -283,7 +473,7 @@ void aplicarMesa()
 		}
 		obs_source_t *f = obs_get_output_source(ch);
 		if (f) {
-			obs_source_set_bus_volume(f, pl_mix_eh_fisico(f, true) ? estado.de(f) : 1.0f);
+			estado.aplicar(f, pl_mix_eh_fisico(f, true));
 			estado.globais.push_back(f);
 		}
 	}
@@ -293,13 +483,30 @@ void aplicarMesa()
 			auto *e = static_cast<Estado *>(data);
 			if ((obs_source_get_output_flags(f) & OBS_SOURCE_AUDIO) &&
 			    std::find(e->globais.begin(), e->globais.end(), f) == e->globais.end()) {
-				obs_source_set_bus_volume(f, pl_mix_eh_fisico(f, false) ? e->de(f) : 1.0f);
+				e->aplicar(f, pl_mix_eh_fisico(f, false));
 			}
 			return true;
 		},
 		&estado);
 	for (obs_source_t *f : estado.globais) {
 		obs_source_release(f);
+	}
+	/* grupos que sumiram: os canais já saíram da soma (acima), agora a soma some */
+	for (auto it = somas.begin(); it != somas.end();) {
+		if (std::find(vivos.begin(), vivos.end(), it->first) == vivos.end()) {
+			somaApagar(it->second);
+			filtrosGuardados.erase(it->first);
+			it = somas.erase(it);
+		} else {
+			++it;
+		}
+	}
+	/* o fone do grupo acompanha os efeitos (a cada ~1 s) */
+	if (++tiquesEspelho >= 4) {
+		tiquesEspelho = 0;
+		for (auto &kv : somas) {
+			espelharFiltros(kv.second);
+		}
 	}
 }
 
@@ -320,6 +527,7 @@ void carregar()
 		obs_data_set_default_double(d, "mesa", 1.0);
 		mesa = (float)obs_data_get_double(d, "mesa");
 		mesaMuda = obs_data_get_bool(d, "mesa_muda");
+		std::map<std::string, std::string> filtrosLidos;
 		{
 			std::lock_guard<std::mutex> lock(gruposMutex);
 			grupoSeq = (int)obs_data_get_int(d, "grupo_seq");
@@ -335,6 +543,10 @@ void carregar()
 				g.vol = (float)obs_data_get_double(item, "vol");
 				g.muda = obs_data_get_bool(item, "muda");
 				g.recolhido = obs_data_get_bool(item, "recolhido");
+				const char *filtros = obs_data_get_string(item, "filtros");
+				if (filtros && *filtros) {
+					filtrosLidos[g.id] = filtros;
+				}
 				obs_data_array_t *cs = obs_data_get_array(item, "canais");
 				for (size_t j = 0; cs && j < obs_data_array_count(cs); j++) {
 					obs_data_t *ci = obs_data_array_item(cs, j);
@@ -348,6 +560,10 @@ void carregar()
 				}
 			}
 			obs_data_array_release(arr);
+		}
+		{
+			std::lock_guard<std::recursive_mutex> travaSomas(somasMutex);
+			filtrosGuardados = filtrosLidos;
 		}
 		obs_data_release(d);
 	}
@@ -372,6 +588,27 @@ void evento(enum obs_frontend_event e, void *)
 		if (relogioMesa) {
 			relogioMesa->stop();
 		}
+		/* etapa 3: as somas dos grupos saem antes de fechar */
+		{
+			std::lock_guard<std::recursive_mutex> travaSomas(somasMutex);
+			obs_enum_sources(
+				[](void *, obs_source_t *f) {
+					obs_source_set_somun_bus(f, nullptr, nullptr);
+					return true;
+				},
+				nullptr);
+			for (int ch = 1; ch <= PL_SOM_ULTIMO_CANAL; ch++) {
+				obs_source_t *f = obs_get_output_source(ch);
+				if (f) {
+					obs_source_set_somun_bus(f, nullptr, nullptr);
+				}
+				obs_source_release(f);
+			}
+			for (auto &kv : somas) {
+				somaApagar(kv.second);
+			}
+			somas.clear();
+		}
 		audio_output_disconnect(obs_get_audio(), 0, ouvirTransmissao, nullptr);
 		obs_monitoring_mix_disconnect(ouvirFone, nullptr);
 	}
@@ -381,6 +618,16 @@ void evento(enum obs_frontend_event e, void *)
 
 void pl_mix_load(void)
 {
+	/* etapa 3: o tipo de fonte da soma do grupo (privada, não aparece para adicionar) */
+	struct obs_source_info soma = {};
+	soma.id = SOMA_ID;
+	soma.type = OBS_SOURCE_TYPE_INPUT;
+	soma.output_flags = OBS_SOURCE_AUDIO | OBS_SOURCE_CAP_DISABLED;
+	soma.get_name = somaNome;
+	soma.create = somaCriar;
+	soma.destroy = somaDestruir;
+	obs_register_source(&soma);
+
 	obs_frontend_add_event_callback(evento, nullptr);
 }
 
@@ -699,6 +946,13 @@ void pl_mix_grupo_muda_set(const char *id, bool muda)
 		g->muda = muda;
 	}
 	mudouGrupos();
+}
+
+obs_source_t *pl_mix_grupo_fonte(const char *id)
+{
+	std::lock_guard<std::recursive_mutex> travaSomas(somasMutex);
+	auto s = somas.find(id ? id : "");
+	return s == somas.end() || !s->second.tx ? nullptr : obs_source_get_ref(s->second.tx);
 }
 
 void pl_mix_grupo_recolher(const char *id, bool recolhido)

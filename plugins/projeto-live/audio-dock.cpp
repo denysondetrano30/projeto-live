@@ -1039,7 +1039,11 @@ public:
 		});
 	}
 
-	~MesaCard() override { soltar(); }
+	~MesaCard() override
+	{
+		soltar();
+		soltarSoma();
+	}
 
 	const std::string &idDoMaster() const { return id; }
 
@@ -1165,10 +1169,17 @@ public:
 			name->setStyleSheet(
 				QString("color: %1; font-weight: 700;").arg(muda ? SOMUN_GRAY : SOMUN_TEXT));
 		}
-		/* o medidor: o canal mais alto, depois do master */
+		/* o medidor: o canal mais alto, depois do master. Etapa 3: no grupo, a soma (depois dos efeitos) */
 		float pico = -60.0f;
-		for (Fio *fio : fios) {
-			pico = std::max(pico, fio->pico.load());
+		if (grupo) {
+			ligarSoma();
+		}
+		if (somaFonte) {
+			pico = somaPico.load();
+		} else {
+			for (Fio *fio : fios) {
+				pico = std::max(pico, fio->pico.load());
+			}
 		}
 		if (muda || mul <= 0.0f) {
 			pico = -60.0f;
@@ -1215,6 +1226,49 @@ private:
 		static_cast<Fio *>(data)->pico.store(peak[0]);
 	}
 
+	/* 05/12, etapa 3: o grupo soma de verdade: o medidor e a linha "+ efeito" (decisão dela) são da soma */
+	void ligarSoma()
+	{
+		obs_source_t *tx = pl_mix_grupo_fonte(id.c_str());
+		if (!tx) {
+			return;
+		}
+		if (!somaFonte || !obs_weak_source_references_source(somaFonte, tx)) {
+			soltarSoma();
+			somaFonte = obs_source_get_weak_source(tx);
+			somaMedidor = obs_volmeter_create(OBS_FADER_LOG);
+			obs_volmeter_attach_source(somaMedidor, tx);
+			obs_volmeter_add_callback(somaMedidor, nivelSoma, this);
+			efeitos = pl_efeitos_canal_create(this, tx);
+			auto *col = static_cast<QVBoxLayout *>(layout());
+			col->insertWidget(col->indexOf(legenda) + 1, efeitos);
+		}
+		obs_source_release(tx);
+	}
+
+	void soltarSoma()
+	{
+		if (somaMedidor) {
+			obs_volmeter_remove_callback(somaMedidor, nivelSoma, this);
+			obs_volmeter_detach_source(somaMedidor);
+			obs_volmeter_destroy(somaMedidor);
+			somaMedidor = nullptr;
+		}
+		obs_weak_source_release(somaFonte);
+		somaFonte = nullptr;
+		delete efeitos;
+		efeitos = nullptr;
+		somaPico.store(-60.0f);
+	}
+
+	static void nivelSoma(void *data, const float magnitude[MAX_AUDIO_CHANNELS],
+			      const float peak[MAX_AUDIO_CHANNELS], const float inputPeak[MAX_AUDIO_CHANNELS])
+	{
+		(void)magnitude;
+		(void)inputPeak;
+		static_cast<MesaCard *>(data)->somaPico.store(peak[0]);
+	}
+
 	void soltar()
 	{
 		for (Fio *fio : fios) {
@@ -1232,6 +1286,10 @@ private:
 	int contagem = 0;
 	int mostrouLegenda = -1;
 	std::vector<Fio *> fios;
+	obs_weak_source_t *somaFonte = nullptr;
+	obs_volmeter_t *somaMedidor = nullptr;
+	std::atomic<float> somaPico{-60.0f};
+	QWidget *efeitos = nullptr;
 	QSlider *slider = nullptr;
 	Meter *meter = nullptr;
 	QLabel *name = nullptr;

@@ -98,6 +98,9 @@ void pl_mix_grupo_renomear(const char *id, const std::string &nome);
 void pl_mix_grupo_vol_set(const char *id, float mul);
 void pl_mix_grupo_muda_set(const char *id, bool muda);
 void pl_mix_grupo_recolher(const char *id, bool recolhido);
+/* 05/12, etapa 3: a fonte da soma do grupo (os efeitos e o medidor do grupo); quem chama solta. nullptr se
+ * ainda não existe */
+struct obs_source *pl_mix_grupo_fonte(const char *id);
 
 /* listas com referência (quem chama solta com obs_source_release) */
 /* o físico: canais globais (placa, microfones) e celulares com som no ar */

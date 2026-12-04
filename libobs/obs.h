@@ -1403,6 +1403,11 @@ EXPORT float obs_source_get_monitoring_volume(const obs_source_t *source);
 /* somun (05/12): master Mesa / grupo, multiplicado no volume da transmissão */
 EXPORT void obs_source_set_bus_volume(obs_source_t *source, float volume);
 EXPORT float obs_source_get_bus_volume(const obs_source_t *source);
+/* somun (05/12, pedido 07 etapa 3): soma de verdade do grupo. O canal deixa de ir direto para a mistura e
+ * soma em "tx" (depois do fader dele; tx tem os efeitos do grupo e vai para a mistura) e em "fone" (antes
+ * do fader, vezes o volume dele no fone; fone é só de monitoramento). NULL nos dois tira do grupo. */
+EXPORT void obs_source_set_somun_bus(obs_source_t *source, obs_source_t *tx, obs_source_t *fone);
+EXPORT bool obs_source_in_somun_bus(const obs_source_t *source);
 EXPORT void obs_set_monitoring_master_volume(float volume);
 EXPORT float obs_get_monitoring_master_volume(void);
 

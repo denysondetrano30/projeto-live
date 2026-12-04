@@ -219,6 +219,8 @@ static bool obs_source_init(struct obs_source *source)
 	source->user_volume = 1.0f;
 	source->monitoring_volume = 1.0f;
 	source->bus_volume = 1.0f;
+	pthread_mutex_init_value(&source->somun_bus_mutex);
+	pthread_mutex_init(&source->somun_bus_mutex, NULL);
 	source->volume = 1.0f;
 	source->sync_offset = 0;
 	source->balance = 0.5f;
@@ -855,6 +857,12 @@ static void obs_source_destroy_defer(struct obs_source *source)
 	audio_resampler_destroy(source->resampler);
 	bfree(source->audio_output_buf[0][0]);
 	bfree(source->audio_mix_buf[0]);
+	/* somun (05/12): soma do grupo */
+	obs_source_release(source->somun_bus_tx);
+	obs_source_release(source->somun_bus_fone);
+	bfree(source->somun_pre);
+	bfree(source->somun_acc);
+	pthread_mutex_destroy(&source->somun_bus_mutex);
 
 	obs_source_frame_destroy(source->async_preload_frame);
 
@@ -4620,6 +4628,32 @@ float obs_source_get_bus_volume(const obs_source_t *source)
 	return obs_source_valid(source, "obs_source_get_bus_volume") ? source->bus_volume : 0.0f;
 }
 
+/* somun (05/12, pedido 07 etapa 3): o canal passa a somar nas fontes-soma do grupo (NULL tira) */
+void obs_source_set_somun_bus(obs_source_t *source, obs_source_t *tx, obs_source_t *fone)
+{
+	if (!obs_source_valid(source, "obs_source_set_somun_bus") || source == tx || source == fone)
+		return;
+
+	pthread_mutex_lock(&source->somun_bus_mutex);
+	if (source->somun_bus_tx == tx && source->somun_bus_fone == fone) {
+		pthread_mutex_unlock(&source->somun_bus_mutex);
+		return;
+	}
+	obs_source_t *velhoTx = source->somun_bus_tx;
+	obs_source_t *velhoFone = source->somun_bus_fone;
+	source->somun_bus_tx = tx ? obs_source_get_ref(tx) : NULL;
+	source->somun_bus_fone = fone ? obs_source_get_ref(fone) : NULL;
+	pthread_mutex_unlock(&source->somun_bus_mutex);
+
+	obs_source_release(velhoTx);
+	obs_source_release(velhoFone);
+}
+
+bool obs_source_in_somun_bus(const obs_source_t *source)
+{
+	return obs_source_valid(source, "obs_source_in_somun_bus") && source->somun_bus_tx != NULL;
+}
+
 void obs_source_set_sync_offset(obs_source_t *source, int64_t offset)
 {
 	if (obs_source_valid(source, "obs_source_set_sync_offset")) {
@@ -5523,6 +5557,14 @@ static inline void process_audio_source_tick(obs_source_t *source, uint32_t mixe
 	if (audio_submix) {
 		source->audio_pending = false;
 		return;
+	}
+
+	/* somun (05/12): o fone do grupo soma o canal antes do fader */
+	if (source->somun_bus_fone) {
+		if (!source->somun_pre)
+			source->somun_pre = bzalloc(AUDIO_OUTPUT_FRAMES * sizeof(float) * MAX_AUDIO_CHANNELS);
+		for (size_t ch = 0; ch < channels; ch++)
+			memcpy(source->somun_pre + ch * AUDIO_OUTPUT_FRAMES, source->audio_output_buf[0][ch], size);
 	}
 
 	if ((source->audio_mixers & 1) == 0 || (mixers & 1) == 0)

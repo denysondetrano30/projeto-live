@@ -348,6 +348,11 @@ static void on_mix_source_play(void *param, obs_source_t *source, const struct a
 		return;
 	}
 
+	/* somun (05/12): canal de um grupo vai para o fone pela soma do grupo */
+	if (source->somun_bus_fone) {
+		return;
+	}
+
 	struct monitoring_mix_data *mix_data = obs->audio.monitoring_mix;
 	struct audio_data delayed_audio = {0};
 	const struct audio_data *input_audio = audio_data;

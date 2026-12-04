@@ -294,6 +294,10 @@ static void on_audio_playback(void *param, obs_source_t *source, const struct au
 	bool success;
 	BYTE *output;
 
+	/* somun (05/12): canal de um grupo vai para o fone pela soma do grupo */
+	if (source->somun_bus_fone)
+		return;
+
 	if (!TryAcquireSRWLockExclusive(&monitor->playback_mutex)) {
 		return;
 	}

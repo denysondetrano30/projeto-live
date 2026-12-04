@@ -545,6 +545,88 @@ static inline void clear_audio_output_buf(obs_source_t *source, struct obs_core_
 	}
 }
 
+/* somun (05/12, pedido 07 etapa 3): soma de verdade do grupo. Depois que o canal é renderizado, o som dele
+ * (depois do fader) entra na soma da fonte "tx" do grupo e (antes do fader, vezes o volume no fone) na da
+ * fonte "fone"; depois o canal é zerado, para não ir também direto para a mistura. No fim da renderização
+ * cada fonte-soma recebe a soma como áudio dela (passa pelos efeitos do grupo) e é renderizada de novo. */
+static void somun_bus_add(obs_source_t *bus, const float *src, size_t stride, size_t channels, size_t start_point,
+			  size_t frames, float mul)
+{
+	if (!bus->somun_acc)
+		bus->somun_acc = bzalloc(AUDIO_OUTPUT_FRAMES * sizeof(float) * MAX_AUDIO_CHANNELS);
+	if (mul == 0.0f)
+		return;
+	for (size_t ch = 0; ch < channels; ch++) {
+		float *acc = bus->somun_acc + ch * AUDIO_OUTPUT_FRAMES + start_point;
+		const float *in = src + ch * stride;
+		for (size_t i = 0; i < frames; i++)
+			acc[i] += in[i] * mul;
+	}
+}
+
+static void somun_bus_collect(obs_source_t *source, size_t channels, size_t sample_rate, const struct ts_info *ts)
+{
+	if (!source->somun_bus_tx && !source->somun_bus_fone)
+		return;
+
+	pthread_mutex_lock(&source->somun_bus_mutex);
+	obs_source_t *tx = obs_source_get_ref(source->somun_bus_tx);
+	obs_source_t *fone = obs_source_get_ref(source->somun_bus_fone);
+	pthread_mutex_unlock(&source->somun_bus_mutex);
+
+	if (!source->audio_pending && source->audio_ts && source->audio_output_buf[0][0] &&
+	    source->audio_ts >= ts->start && source->audio_ts < ts->end) {
+		size_t start_point = 0;
+		if (source->audio_ts != ts->start)
+			start_point = convert_time_to_frames(sample_rate, source->audio_ts - ts->start);
+		if (start_point < AUDIO_OUTPUT_FRAMES) {
+			size_t frames = AUDIO_OUTPUT_FRAMES - start_point;
+			if (tx)
+				somun_bus_add(tx, source->audio_output_buf[0][0], AUDIO_OUTPUT_FRAMES, channels,
+					      start_point, frames, 1.0f);
+			if (fone && source->somun_pre)
+				somun_bus_add(fone, source->somun_pre, AUDIO_OUTPUT_FRAMES, channels, start_point,
+					      frames,
+					      source->monitoring_type == OBS_MONITORING_TYPE_NONE
+						      ? 0.0f
+						      : source->monitoring_volume);
+		}
+	}
+
+	/* o canal só vai para a mistura pela soma do grupo */
+	if (tx && source->audio_output_buf[0][0])
+		memset(source->audio_output_buf[0][0], 0,
+		       AUDIO_OUTPUT_FRAMES * sizeof(float) * MAX_AUDIO_CHANNELS * MAX_AUDIO_MIXES);
+
+	obs_source_release(tx);
+	obs_source_release(fone);
+}
+
+static void somun_bus_flush(struct obs_core_audio *audio, uint32_t mixers, size_t channels, size_t sample_rate,
+			    size_t audio_size, const struct ts_info *ts)
+{
+	for (size_t i = 0; i < audio->render_order.num; i++) {
+		obs_source_t *bus = audio->render_order.array[i];
+		if (!bus->somun_acc)
+			continue;
+
+		struct obs_source_audio a = {0};
+		for (size_t ch = 0; ch < channels; ch++)
+			a.data[ch] = (const uint8_t *)(bus->somun_acc + ch * AUDIO_OUTPUT_FRAMES);
+		a.samples_per_sec = (uint32_t)sample_rate;
+		a.frames = AUDIO_OUTPUT_FRAMES;
+		a.format = AUDIO_FORMAT_FLOAT_PLANAR;
+		a.speakers = (enum speaker_layout)channels;
+		a.timestamp = ts->start;
+		obs_source_output_audio(bus, &a);
+		memset(bus->somun_acc, 0, AUDIO_OUTPUT_FRAMES * sizeof(float) * MAX_AUDIO_CHANNELS);
+
+		/* a soma chegou agora: renderiza de novo para entrar na mistura deste ciclo */
+		if (bus->monitoring_type != OBS_MONITORING_TYPE_MONITOR_ONLY)
+			obs_source_audio_render(bus, mixers, channels, sample_rate, audio_size);
+	}
+}
+
 bool audio_callback(void *param, uint64_t start_ts_in, uint64_t end_ts_in, uint64_t *out_ts, uint32_t mixers,
 		    struct audio_output_data *mixes)
 {
@@ -624,6 +706,7 @@ bool audio_callback(void *param, uint64_t start_ts_in, uint64_t end_ts_in, uint6
 		obs_source_audio_render(source, mixers, channels, sample_rate, audio_size);
 		if (should_silence_monitored_source(source, audio))
 			clear_audio_output_buf(source, audio);
+		somun_bus_collect(source, channels, sample_rate, &ts);
 
 		/* if a source has gone backward in time and we can no
 		 * longer buffer, drop some or all of its audio */
@@ -646,11 +729,20 @@ bool audio_callback(void *param, uint64_t start_ts_in, uint64_t end_ts_in, uint6
 				pthread_mutex_unlock(&source->audio_buf_mutex);
 
 				/* if we (potentially) recovered, re-render */
-				if (rerender)
+				if (rerender) {
 					obs_source_audio_render(source, mixers, channels, sample_rate, audio_size);
+					/* somun: canal de grupo não vai direto para a mistura */
+					if (source->somun_bus_tx && source->audio_output_buf[0][0])
+						memset(source->audio_output_buf[0][0], 0,
+						       AUDIO_OUTPUT_FRAMES * sizeof(float) * MAX_AUDIO_CHANNELS *
+							       MAX_AUDIO_MIXES);
+				}
 			}
 		}
 	}
+
+	/* somun (05/12): as somas dos grupos entram agora */
+	somun_bus_flush(audio, mixers, channels, sample_rate, audio_size, &ts);
 
 	/* ------------------------------------------------ */
 	/* get minimum audio timestamp */

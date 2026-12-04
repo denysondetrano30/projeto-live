@@ -896,6 +896,14 @@ struct obs_source {
 	float monitoring_volume;
 	/* somun (05/12): master Mesa / grupo, multiplicado no volume da transmissão */
 	float bus_volume;
+	/* somun (05/12, pedido 07 etapa 3): soma de verdade do grupo. Num canal do grupo: as duas fontes-soma
+	 * (transmissão e fone, com referência) e a cópia antes do volume (para o fone). Numa fonte-soma: a
+	 * soma deste ciclo. Trocados com somun_bus_mutex; lidos na thread do som. */
+	pthread_mutex_t somun_bus_mutex;
+	struct obs_source *somun_bus_tx;
+	struct obs_source *somun_bus_fone;
+	float *somun_pre;
+	float *somun_acc;
 	float volume;
 	int64_t sync_offset;
 	int64_t last_sync_offset;
