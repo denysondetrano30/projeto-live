@@ -1578,12 +1578,12 @@ private:
 			}
 		}
 
-		/* Som */
-		QString wantDesktop = desktop->currentData().toString();
+		/* Som (04/12: a página saiu — só quando ela existe; sem isto o Salvar derrubava o live) */
+		QString wantDesktop = desktop ? desktop->currentData().toString() : startDesktop;
 		if (wantDesktop != startDesktop) {
 			setDevice(DESKTOP_CHANNEL, DESKTOP_ID, wantDesktop, msg("Settings.SoundDesktopName"));
 		}
-		QString wantMic = mic->currentData().toString();
+		QString wantMic = mic ? mic->currentData().toString() : startMic;
 		if (wantMic != startMic) {
 			int channel = firstMicChannel();
 			setDevice(channel > 0 ? channel : FIRST_MIC_CHANNEL, MIC_ID, wantMic,
