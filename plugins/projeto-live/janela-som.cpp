@@ -19,6 +19,8 @@
 #include <QFrame>
 #include <QStringList>
 #include <QHBoxLayout>
+#include <QKeyEvent>
+#include <QShowEvent>
 #include <QLabel>
 #include <QMenu>
 #include <QMessageBox>
@@ -85,6 +87,7 @@ public:
 		dica->setStyleSheet(QString("color: %1;").arg(SOMUN_GRAY));
 		pe->addWidget(dica, 1);
 		auto *assistente = new QPushButton(msg("Som.Wizard"), this);
+		assistente->setAutoDefault(false);
 		connect(assistente, &QPushButton::clicked, this, []() { pl_audio_wizard_open(); });
 		pe->addWidget(assistente);
 		outer->addLayout(pe);
@@ -97,6 +100,26 @@ public:
 	}
 
 	~JanelaSom() override { pl_som_salvar(); }
+
+protected:
+	/* 03/12: a janela Som não tem botão principal — um Enter aqui não pode abrir o assistente */
+	void keyPressEvent(QKeyEvent *e) override
+	{
+		if (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) {
+			e->accept();
+			return;
+		}
+		QDialog::keyPressEvent(e);
+	}
+
+	void showEvent(QShowEvent *e) override
+	{
+		QDialog::showEvent(e);
+		for (QPushButton *b : findChildren<QPushButton *>()) {
+			b->setAutoDefault(false);
+			b->setDefault(false);
+		}
+	}
 
 private:
 	QPushButton *chip(const QString &texto)

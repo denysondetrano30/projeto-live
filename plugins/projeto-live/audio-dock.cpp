@@ -357,6 +357,8 @@ public:
 			phone->setText(QString::fromUtf8(obs_module_text("Audio.Listen")));
 			mute->setFixedHeight(24);
 			phone->setFixedHeight(24);
+			mute->setAutoDefault(false);
+			phone->setAutoDefault(false);
 			mute->show();
 			phone->show();
 			outer->addWidget(mute);

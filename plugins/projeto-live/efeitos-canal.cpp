@@ -94,6 +94,7 @@ public:
 		col->addWidget(lista);
 
 		mais = new QPushButton(msg("Som.AddEffect"), this);
+		mais->setAutoDefault(false);
 		mais->setFixedHeight(22);
 		mais->setStyleSheet(QString("QPushButton { background: transparent; border: 1px dashed %1;"
 					    " border-radius: 9px; color: %2; font-size: 11px; padding: 0 6px; }"
@@ -237,10 +238,11 @@ private:
 		for (const Visto &e : v) {
 			assinatura << QString::fromUtf8(e.nome.c_str()) + (e.ligado ? "|1" : "|0");
 		}
-		if (assinatura == mostrada) {
+		if (montada && assinatura == mostrada) {
 			return;
 		}
 		mostrada = assinatura;
+		montada = true; /* 03/12: sem isto, canal sem efeito ficava com a lista vazia de ~190 px */
 		montando = true;
 		lista->clear();
 		for (const Visto &e : v) {
@@ -391,6 +393,7 @@ private:
 	QPushButton *mais = nullptr;
 	QStringList mostrada;
 	bool montando = false;
+	bool montada = false;
 	int pegada = -1;
 	QPoint inicio;
 	bool arrastando = false;
