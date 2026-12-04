@@ -68,6 +68,7 @@
 #include "somun-som.h"
 #include "janela-som.h"
 #include "efeitos-canal.h"
+#include "somun-mixes.h"
 
 namespace {
 
@@ -165,6 +166,25 @@ protected:
 void abrirJanelaSom(QWidget *de)
 {
 	pl_janela_som_open(de ? de->window() : nullptr);
+}
+
+/* 03/12: a curva dos faders do programa (posição 0–1 <-> volume), para o volume do fone */
+obs_fader_t *curva()
+{
+	static obs_fader_t *f = obs_fader_create(OBS_FADER_LOG);
+	return f;
+}
+
+float posicaoParaVolume(float posicao)
+{
+	obs_fader_set_deflection(curva(), posicao);
+	return obs_fader_get_mul(curva());
+}
+
+float volumeParaPosicao(float mul)
+{
+	obs_fader_set_mul(curva(), mul);
+	return obs_fader_get_deflection(curva());
 }
 
 /* ------------------------------------------------------------------------- */
@@ -354,18 +374,45 @@ public:
 			origem->setStyleSheet(QString("color: %1; font-size: 11px;").arg(SOMUN_GRAY));
 			outer->addWidget(origem);
 			mute->setText(QString::fromUtf8(obs_module_text("Audio.Mute")));
-			phone->setText(QString::fromUtf8(obs_module_text("Audio.Listen")));
 			mute->setFixedHeight(24);
-			phone->setFixedHeight(24);
 			mute->setAutoDefault(false);
 			phone->setAutoDefault(false);
 			mute->show();
-			phone->show();
 			outer->addWidget(mute);
-			outer->addWidget(phone);
 			connect(mute, &QPushButton::clicked, this,
 				[this](bool on) { pl_central_mudo(uuid().c_str(), on, PL_ORIGEM_TELA); });
-			connect(phone, &QPushButton::clicked, this, [this](bool on) { setListening(on); });
+			/* 03/12, etapa 3: volume próprio deste canal no fone (decisão dela); 0 = fora do fone */
+			auto *foneLinha = new QHBoxLayout();
+			foneLinha->setContentsMargins(0, 0, 0, 0);
+			foneLinha->setSpacing(4);
+			auto *foneRotulo = new QLabel(QString::fromUtf8(obs_module_text("Som.Mix.FoneShort")), this);
+			foneRotulo->setStyleSheet(QString("color: %1; font-size: 11px;").arg(SOMUN_GRAY));
+			foneLinha->addWidget(foneRotulo);
+			foneNivel = new QSlider(Qt::Horizontal, this);
+			foneNivel->setRange(0, 1000);
+			foneNivel->setPageStep(50);
+			foneNivel->setFocusPolicy(Qt::NoFocus);
+			foneNivel->setToolTip(QString::fromUtf8(obs_module_text("Som.Mix.FoneTip")));
+			foneLinha->addWidget(foneNivel, 1);
+			outer->addLayout(foneLinha);
+			connect(foneNivel, &QSlider::valueChanged, this, [this](int v) {
+				if (syncing) {
+					return;
+				}
+				obs_source_t *target = obs_weak_source_get_source(source);
+				if (!target) {
+					return;
+				}
+				if (v > 0) {
+					obs_source_set_monitoring_volume(target, posicaoParaVolume((float)v / 1000.0f));
+				}
+				bool ligado = obs_source_get_monitoring_enabled(target);
+				obs_source_release(target);
+				if ((v > 0) != ligado) {
+					setListening(v > 0);
+				}
+				pl_som_salvar();
+			});
 		}
 		tag = new QLabel(this);
 		tag->hide();
@@ -594,6 +641,20 @@ public:
 		if (origem) {
 			char texto[256];
 			pl_som_origem(target, texto, sizeof(texto));
+			if (foneNivel && !foneNivel->isSliderDown()) {
+				int quer =
+					obs_source_get_monitoring_enabled(target)
+						? std::max(1, (int)std::lround(volumeParaPosicao(
+										       obs_source_get_monitoring_volume(
+											       target)) *
+									       1000.0f))
+						: 0;
+				if (foneNivel->value() != quer) {
+					syncing = true;
+					foneNivel->setValue(quer);
+					syncing = false;
+				}
+			}
 			if (origem->text() != QString::fromUtf8(texto)) {
 				origem->setText(QString::fromUtf8(texto));
 			}
@@ -637,6 +698,7 @@ private:
 	bool janela = false;
 	QLabel *origem = nullptr;
 	QWidget *efeitos = nullptr;
+	QSlider *foneNivel = nullptr;
 	int shownMuted = -1;
 	obs_weak_source_t *source = nullptr;
 	obs_volmeter_t *volmeter = nullptr;
@@ -683,8 +745,6 @@ public:
 				abrir->setToolTip(QString::fromUtf8(obs_module_text("Som.OpenTip")));
 				connect(abrir, &QPushButton::clicked, this, [this]() { pl_janela_som_open(window()); });
 				top->addWidget(abrir);
-			} else {
-				top->addWidget(new QLabel(QString::fromUtf8(obs_module_text("Som.Headphone")), this));
 			}
 			top->addStretch(1);
 		} else {
@@ -708,6 +768,11 @@ public:
 				      this);
 		all->setCheckable(true);
 		top->addWidget(all);
+		if (janela) {
+			/* 03/12, etapa 3: na janela Som o fone se escolhe na mistura "Fone", à direita */
+			devices->hide();
+			all->hide();
+		}
 		together = new QPushButton(QString::fromUtf8(obs_module_text("Audio.Together")), this);
 		together->setToolTip(QString::fromUtf8(obs_module_text("Audio.Together.Tip")));
 		together->setVisible(false);
@@ -789,7 +854,13 @@ private:
 		const char *currentName = nullptr;
 		const char *currentId = nullptr;
 		obs_get_audio_monitoring_device(&currentName, &currentId);
-		if (currentId && *currentId) {
+		if (pl_mix_fone_pela_placa()) {
+			/* 03/12: o fone sai pela placa (janela Som) */
+			char texto[256];
+			pl_mix_fone_saida_texto(texto, sizeof(texto));
+			devices->insertItem(0, QString::fromUtf8(texto), QString(PL_FONE_SEM_WINDOWS));
+			devices->setCurrentIndex(0);
+		} else if (currentId && *currentId) {
 			int index = devices->findData(QString::fromUtf8(currentId));
 			if (index >= 0) {
 				devices->setCurrentIndex(index);
@@ -806,10 +877,11 @@ private:
 			return;
 		}
 		QString id = devices->itemData(index).toString();
-		if (id.isEmpty()) {
+		if (id.isEmpty() || id == PL_FONE_SEM_WINDOWS) {
 			return;
 		}
-		obs_set_audio_monitoring_device(devices->itemText(index).toUtf8().constData(), id.toUtf8().constData());
+		/* 03/12: pela mistura do Fone (solta a placa, se o fone estava nela) */
+		pl_mix_fone_saida_windows(devices->itemText(index).toUtf8().constData(), id.toUtf8().constData());
 		warning->clear();
 		save(devices->itemText(index), id);
 	}
@@ -837,7 +909,7 @@ private:
 	void checkDevice()
 	{
 		QString id = devices->currentData().toString();
-		if (id.isEmpty()) {
+		if (id.isEmpty() || id == PL_FONE_SEM_WINDOWS) {
 			return;
 		}
 		struct Found {

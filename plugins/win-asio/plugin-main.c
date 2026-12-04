@@ -21,6 +21,8 @@
 #include <obs-module.h>
 #include <util/threading.h>
 
+#include "asio-device.h"
+
 const char *PLUGIN_VERSION = "1.0.0";
 
 OBS_DECLARE_MODULE()
@@ -37,6 +39,24 @@ extern struct obs_output_info asio_output;
 void retrieve_device_list(void);
 void free_device_list(void);
 void OBSEvent(enum obs_frontend_event event, void *);
+
+/*
+ * somun (03/12): o atraso da placa para a janela Som ("atraso do fone ≈ X ms"). Entrada e saída em amostras,
+ * o tamanho do buffer e a taxa. ok = false se a placa não está aberta.
+ */
+static void somun_asio_atraso(void *unused, calldata_t *cd)
+{
+	UNUSED_PARAMETER(unused);
+	const char *nome = calldata_string(cd, "device");
+	struct asio_device *dev = asio_device_find_by_name(nome);
+	bool ok = dev && dev->current_sample_rate > 0.0;
+	calldata_set_bool(cd, "ok", ok);
+	calldata_set_int(cd, "entrada", ok ? (long long)dev->input_latency : 0);
+	calldata_set_int(cd, "saida", ok ? (long long)dev->output_latency : 0);
+	calldata_set_int(cd, "buffer", ok ? (long long)dev->current_buffer_size : 0);
+	calldata_set_float(cd, "taxa", ok ? dev->current_sample_rate : 0.0);
+	calldata_set_int(cd, "saidas", ok ? (long long)dev->total_num_output_chans : 0);
+}
 
 bool obs_module_load(void)
 {
@@ -55,6 +75,10 @@ bool obs_module_load(void)
 
 	obs_frontend_add_event_callback(OBSEvent, NULL);
 	obs_register_output(&asio_output);
+	proc_handler_add(obs_get_proc_handler(),
+			 "void somun_asio_atraso(in string device, out bool ok, out int entrada, out int saida, "
+			 "out int buffer, out float taxa, out int saidas)",
+			 somun_asio_atraso, NULL);
 	return true;
 }
 

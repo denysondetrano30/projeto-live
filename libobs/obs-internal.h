@@ -465,6 +465,8 @@ struct obs_core_audio {
 
 	struct obs_source *monitoring_duplicating_source;
 	struct monitoring_mix_data *monitoring_mix;
+	/* somun (03/12): volume geral do fone */
+	float monitoring_master_volume;
 };
 
 /* user sources, output channels, and displays */
@@ -888,6 +890,8 @@ struct obs_source {
 	size_t audio_storage_size;
 	uint32_t audio_mixers;
 	float user_volume;
+	/* somun (03/12): volume do canal no fone, separado do fader da transmissão */
+	float monitoring_volume;
 	float volume;
 	int64_t sync_offset;
 	int64_t last_sync_offset;

@@ -1630,6 +1630,7 @@ bool obs_reset_audio2(const struct obs_audio_info2 *oai)
 
 #ifdef _WIN32
 	/* Create a monitoring mix on Windows. Remove the ifdef if the monitoring_mix API is used on other platforms.*/
+	audio->monitoring_master_volume = 1.0f;
 	audio->monitoring_mix = monitoring_mix_create(oai->samples_per_sec, get_audio_channels(oai->speakers));
 	if (!audio->monitoring_mix) {
 		blog(LOG_ERROR, "Failed to create audio monitoring mix");
@@ -2317,6 +2318,9 @@ static obs_source_t *obs_load_source_type(obs_data_t *source_data, bool is_priva
 	volume = obs_data_get_double(source_data, "volume");
 	obs_source_set_volume(source, (float)volume);
 
+	obs_data_set_default_double(source_data, "monitoring_volume", 1.0);
+	obs_source_set_monitoring_volume(source, (float)obs_data_get_double(source_data, "monitoring_volume"));
+
 	obs_data_set_default_double(source_data, "balance", 0.5);
 	balance = obs_data_get_double(source_data, "balance");
 	obs_source_set_balance_value(source, (float)balance);
@@ -2499,6 +2503,7 @@ obs_data_t *obs_save_source(obs_source_t *source)
 	obs_data_set_int(source_data, "sync", sync);
 	obs_data_set_int(source_data, "flags", flags);
 	obs_data_set_double(source_data, "volume", volume);
+	obs_data_set_double(source_data, "monitoring_volume", source->monitoring_volume);
 	obs_data_set_double(source_data, "balance", balance);
 	obs_data_set_bool(source_data, "enabled", enabled);
 	obs_data_set_bool(source_data, "muted", muted);
@@ -3499,4 +3504,46 @@ bool obs_enum_output_protocols(size_t idx, char **protocol)
 obs_canvas_t *obs_get_main_canvas(void)
 {
 	return obs_canvas_get_ref(obs->data.main_canvas);
+}
+
+/* somun (03/12): volume geral do fone e escuta da mistura do fone */
+void obs_set_monitoring_master_volume(float volume)
+{
+	if (!obs) {
+		return;
+	}
+	if (!(volume >= 0.0f)) {
+		volume = 0.0f;
+	}
+	obs->audio.monitoring_master_volume = volume;
+}
+
+float obs_get_monitoring_master_volume(void)
+{
+	return obs ? obs->audio.monitoring_master_volume : 1.0f;
+}
+
+bool obs_monitoring_mix_connect(obs_monitoring_mix_cb callback, void *param)
+{
+#ifdef _WIN32
+	if (obs && obs->audio.monitoring_mix) {
+		return monitoring_mix_output_connect(obs->audio.monitoring_mix, callback, param);
+	}
+#else
+	UNUSED_PARAMETER(callback);
+	UNUSED_PARAMETER(param);
+#endif
+	return false;
+}
+
+void obs_monitoring_mix_disconnect(obs_monitoring_mix_cb callback, void *param)
+{
+#ifdef _WIN32
+	if (obs && obs->audio.monitoring_mix) {
+		monitoring_mix_output_disconnect(obs->audio.monitoring_mix, callback, param);
+	}
+#else
+	UNUSED_PARAMETER(callback);
+	UNUSED_PARAMETER(param);
+#endif
 }

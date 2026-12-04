@@ -34,6 +34,8 @@ target_sources(
     mesa-teste.h
     somun-central.cpp
     somun-central.h
+    somun-mixes.cpp
+    somun-mixes.h
     somun-som.cpp
     somun-som.h
     intercom-audio.c

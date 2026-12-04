@@ -91,7 +91,8 @@ static uint32_t monitoring_mix_mixing_source(struct monitoring_mix_data *mix_dat
 		frames = mix_data->block_size;
 	}
 
-	const float volume = mix_source->source->user_volume;
+	/* somun (03/12): o fone tem volume próprio por canal e um volume geral */
+	const float volume = mix_source->source->monitoring_volume * obs->audio.monitoring_master_volume;
 
 	for (int32_t channel = mix_data->channels - 1; channel >= 0; channel--) {
 		if (!spsc_fifo_read(&mix_source->fifo[channel], source_buffer, frames)) {

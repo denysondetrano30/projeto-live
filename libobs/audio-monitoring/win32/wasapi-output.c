@@ -282,7 +282,8 @@ static void on_audio_playback(void *param, obs_source_t *source, const struct au
 
 	struct audio_monitor *monitor = param;
 	uint8_t *resample_data[MAX_AV_PLANES];
-	float vol = source->user_volume;
+	/* somun (03/12): o fone tem volume próprio por canal e um volume geral */
+	float vol = source->monitoring_volume * obs->audio.monitoring_master_volume;
 	uint32_t resample_frames;
 	uint64_t ts_offset;
 	bool success;
@@ -379,6 +380,12 @@ static bool audio_monitor_init(struct audio_monitor *monitor, obs_source_t *sour
 	if (!id) {
 		warn("%s: No device ID set", __FUNCTION__);
 		return false;
+	}
+
+	/* somun (03/12): o fone sai pela placa (ASIO), nenhum aparelho do Windows toca o fone */
+	if (strcmp(id, "somun_sem_fone") == 0) {
+		monitor->ignore = true;
+		return true;
 	}
 
 	if (source->info.output_flags & OBS_SOURCE_DO_NOT_SELF_MONITOR) {

@@ -223,6 +223,10 @@ EXPORT size_t audio_output_get_channels(const audio_t *audio);
 EXPORT uint32_t audio_output_get_sample_rate(const audio_t *audio);
 EXPORT const struct audio_output_info *audio_output_get_info(const audio_t *audio);
 
+/* somun (03/12): volume geral de uma mistura (1.0 = 0 dB) */
+EXPORT void audio_output_set_mix_volume(audio_t *audio, size_t mix_idx, float volume);
+EXPORT float audio_output_get_mix_volume(const audio_t *audio, size_t mix_idx);
+
 #ifdef __cplusplus
 }
 #endif

@@ -58,6 +58,8 @@ static inline void audio_input_free(struct audio_input *input)
 
 struct audio_mix {
 	DARRAY(struct audio_input) inputs;
+	/* somun (03/12): volume geral da mistura (a "Transmissão" da janela Som) */
+	float volume;
 	float buffer[MAX_AUDIO_CHANNELS][AUDIO_OUTPUT_FRAMES];
 	float buffer_unclamped[MAX_AUDIO_CHANNELS][AUDIO_OUTPUT_FRAMES];
 };
@@ -143,6 +145,13 @@ static inline void clamp_audio_output(struct audio_output *audio, size_t bytes)
 		for (size_t plane = 0; plane < audio->planes; plane++) {
 			float *mix_data = mix->buffer[plane];
 			float *mix_end = &mix_data[float_size];
+			/* somun (03/12): volume geral da mistura */
+			const float volume = mix->volume;
+			if (volume != 1.0f) {
+				for (float *v = mix_data; v < mix_end; v++) {
+					*v *= volume;
+				}
+			}
 			/* Unclamped mix is copied directly. */
 			memcpy(mix->buffer_unclamped[plane], mix_data, bytes);
 
@@ -368,6 +377,9 @@ int audio_output_open(audio_t **audio, struct audio_output_info *info)
 	out->input_cb = info->input_callback;
 	out->input_param = info->input_param;
 	out->block_size = (planar ? 1 : out->channels) * get_audio_bytes_per_channel(info->format);
+	for (size_t i = 0; i < MAX_AUDIO_MIXES; i++) {
+		out->mixes[i].volume = 1.0f;
+	}
 
 	if (pthread_mutex_init_recursive(&out->input_mutex) != 0)
 		goto fail0;
@@ -452,4 +464,24 @@ size_t audio_output_get_channels(const audio_t *audio)
 uint32_t audio_output_get_sample_rate(const audio_t *audio)
 {
 	return audio->info.samples_per_sec;
+}
+
+/* somun (03/12): volume geral de uma mistura (1.0 = 0 dB) */
+void audio_output_set_mix_volume(audio_t *audio, size_t mix_idx, float volume)
+{
+	if (!audio || mix_idx >= MAX_AUDIO_MIXES) {
+		return;
+	}
+	if (!(volume >= 0.0f)) {
+		volume = 0.0f;
+	}
+	audio->mixes[mix_idx].volume = volume;
+}
+
+float audio_output_get_mix_volume(const audio_t *audio, size_t mix_idx)
+{
+	if (!audio || mix_idx >= MAX_AUDIO_MIXES) {
+		return 1.0f;
+	}
+	return audio->mixes[mix_idx].volume;
 }

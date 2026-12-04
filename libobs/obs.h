@@ -1397,6 +1397,17 @@ enum obs_monitoring_type {
 EXPORT void obs_source_set_monitoring_enabled(obs_source_t *source, bool enabled);
 EXPORT bool obs_source_get_monitoring_enabled(const obs_source_t *source);
 
+/* somun (03/12): volume do canal no fone, separado do fader (1.0 = 0 dB), e volume geral do fone */
+EXPORT void obs_source_set_monitoring_volume(obs_source_t *source, float volume);
+EXPORT float obs_source_get_monitoring_volume(const obs_source_t *source);
+EXPORT void obs_set_monitoring_master_volume(float volume);
+EXPORT float obs_get_monitoring_master_volume(void);
+
+/* somun (03/12): escutar a mistura do fone (para o medidor). O retorno é chamado na thread do fone. */
+typedef void (*obs_monitoring_mix_cb)(void *param, struct audio_data *frames);
+EXPORT bool obs_monitoring_mix_connect(obs_monitoring_mix_cb callback, void *param);
+EXPORT void obs_monitoring_mix_disconnect(obs_monitoring_mix_cb callback, void *param);
+
 OBS_DEPRECATED EXPORT void obs_source_set_monitoring_type(obs_source_t *source, enum obs_monitoring_type type);
 OBS_DEPRECATED EXPORT enum obs_monitoring_type obs_source_get_monitoring_type(const obs_source_t *source);
 
