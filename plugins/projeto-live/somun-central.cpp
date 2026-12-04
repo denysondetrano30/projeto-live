@@ -14,6 +14,7 @@
 
 #include "somun-central.h"
 #include "somun-som.h"
+#include "somun-mixes.h"
 #include "studio-window.h"
 
 #include <obs-frontend-api.h>
@@ -116,9 +117,9 @@ const float LOG_RANGE_DB = 96.0f;
 const float LOG_OFFSET_VAL = -0.77815125038364363f;
 const float LOG_RANGE_VAL = -2.00860017176191756f;
 
-float posicaoDe(obs_source_t *fonte)
+float posicaoDeMul(float mul)
 {
-	float db = obs_mul_to_db(obs_source_get_volume(fonte));
+	float db = obs_mul_to_db(mul);
 	if (db >= 0.0f) {
 		return 1.0f;
 	}
@@ -128,20 +129,39 @@ float posicaoDe(obs_source_t *fonte)
 	return (-log10f(-db + LOG_OFFSET_DB) - LOG_RANGE_VAL) / (LOG_OFFSET_VAL - LOG_RANGE_VAL);
 }
 
-void mudarPosicao(obs_source_t *fonte, float posicao)
+float posicaoDe(obs_source_t *fonte)
+{
+	return posicaoDeMul(obs_source_get_volume(fonte));
+}
+
+float mulDePosicao(float posicao)
 {
 	posicao = std::clamp(posicao, 0.0f, 1.0f);
 	if (posicao >= 1.0f) {
-		obs_source_set_volume(fonte, 1.0f);
-		return;
+		return 1.0f;
 	}
 	if (posicao <= 0.0f) {
-		obs_source_set_volume(fonte, 0.0f);
-		return;
+		return 0.0f;
 	}
 	float db = -(LOG_RANGE_DB + LOG_OFFSET_DB) * powf((LOG_RANGE_DB + LOG_OFFSET_DB) / LOG_OFFSET_DB, -posicao) +
 		   LOG_OFFSET_DB;
-	obs_source_set_volume(fonte, obs_db_to_mul(db));
+	return obs_db_to_mul(db);
+}
+
+void mudarPosicao(obs_source_t *fonte, float posicao)
+{
+	obs_source_set_volume(fonte, mulDePosicao(posicao));
+}
+
+/* 05/12, pedido 07: o master Mesa não é uma fonte; tem id fixo próprio */
+bool ehMesa(const char *id)
+{
+	return id && strcmp(id, PL_MESA_ID) == 0;
+}
+
+const char *nomeDaMesa()
+{
+	return obs_module_text("Som.Mesa");
 }
 
 /* ---------------------------------------------------------------- canais */
@@ -175,38 +195,18 @@ void ligarSinais(obs_source_t *fonte, bool ligar)
 	}
 }
 
-/* A mesma lista do painel Som (audio-dock.cpp): os canais globais com som e os sons da cena no ar. */
+/* 05/12, pedido 07: a lista de canais é o master Mesa (primeiro, fora daqui), os canais físicos (os da
+ * janela Som) e os do bloco Programa (som do computador e o que está na prévia ou no ar). */
 std::vector<obs_source_t *> listaAtual()
 {
-	std::vector<obs_source_t *> lista;
-	for (int ch = 1; ch <= PL_SOM_ULTIMO_CANAL; ch++) {
-		if (!pl_som_canal_global(ch)) {
-			continue;
-		}
-		obs_source_t *fonte = obs_get_output_source(ch);
-		if (!fonte) {
-			continue;
-		}
-		if (obs_source_audio_active(fonte)) {
-			lista.push_back(fonte);
+	std::vector<obs_source_t *> lista = pl_mix_lista_fisicos();
+	for (obs_source_t *f : pl_mix_lista_programa()) {
+		if (std::find(lista.begin(), lista.end(), f) == lista.end()) {
+			lista.push_back(f);
 		} else {
-			obs_source_release(fonte);
+			obs_source_release(f);
 		}
 	}
-	obs_enum_sources(
-		[](void *data, obs_source_t *fonte) {
-			auto *l = static_cast<std::vector<obs_source_t *> *>(data);
-			uint32_t flags = obs_source_get_output_flags(fonte);
-			if ((flags & OBS_SOURCE_AUDIO) && obs_source_audio_active(fonte) && obs_source_active(fonte) &&
-			    std::find(l->begin(), l->end(), fonte) == l->end()) {
-				obs_source_t *ref = obs_source_get_ref(fonte);
-				if (ref) {
-					l->push_back(ref);
-				}
-			}
-			return true;
-		},
-		&lista);
 	return lista;
 }
 
@@ -218,12 +218,13 @@ void atualizarCanais()
 	bool mudou = false;
 	{
 		std::lock_guard<std::mutex> lock(canaisMutex);
-		if (lista.size() != canais.size()) {
+		/* canais[0] é sempre o master Mesa */
+		if (lista.size() + 1 != canais.size()) {
 			mudou = true;
 		} else {
 			for (size_t i = 0; i < lista.size(); i++) {
-				if (canais[i].id != obs_source_get_uuid(lista[i]) ||
-				    canais[i].nome != obs_source_get_name(lista[i])) {
+				if (canais[i + 1].id != obs_source_get_uuid(lista[i]) ||
+				    canais[i + 1].nome != obs_source_get_name(lista[i])) {
 					mudou = true;
 					break;
 				}
@@ -239,6 +240,10 @@ void atualizarCanais()
 				obs_weak_source_release(c.fonte);
 			}
 			canais.clear();
+			Canal mesa;
+			mesa.id = PL_MESA_ID;
+			mesa.nome = nomeDaMesa();
+			canais.push_back(mesa);
 			for (obs_source_t *f : lista) {
 				Canal c;
 				c.id = obs_source_get_uuid(f);
@@ -391,6 +396,13 @@ QPointer<QTimer> relogio;
 
 bool pl_central_volume(const char *canal, float posicao, const char *origem)
 {
+	if (ehMesa(canal)) {
+		ComOrigem com(origem);
+		pl_mix_mesa_set(mulDePosicao(posicao));
+		volumeMudouPorFora(PL_MESA_ID, origemAtual);
+		avisar("volume", PL_MESA_ID, nomeDaMesa(), posicaoDeMul(pl_mix_mesa()), false, origemAtual);
+		return true;
+	}
 	obs_source_t *fonte = acharFonte(canal);
 	if (!fonte) {
 		return false;
@@ -403,6 +415,12 @@ bool pl_central_volume(const char *canal, float posicao, const char *origem)
 
 bool pl_central_mudo(const char *canal, bool mudo, const char *origem)
 {
+	if (ehMesa(canal)) {
+		ComOrigem com(origem);
+		pl_mix_mesa_muda_set(mudo);
+		avisar("mudo", PL_MESA_ID, nomeDaMesa(), 0.0f, mudo, origemAtual);
+		return true;
+	}
 	obs_source_t *fonte = acharFonte(canal);
 	if (!fonte) {
 		return false;
@@ -415,6 +433,9 @@ bool pl_central_mudo(const char *canal, bool mudo, const char *origem)
 
 bool pl_central_alternar_mudo(const char *canal, const char *origem)
 {
+	if (ehMesa(canal)) {
+		return pl_central_mudo(canal, !pl_mix_mesa_muda(), origem);
+	}
 	obs_source_t *fonte = acharFonte(canal);
 	if (!fonte) {
 		return false;
@@ -427,6 +448,14 @@ bool pl_central_alternar_mudo(const char *canal, const char *origem)
 
 bool pl_central_ouvir(const char *canal, bool ouvir, const char *origem)
 {
+	if (ehMesa(canal)) {
+		/* ouvir a Mesa = ouvir todos os canais físicos */
+		for (obs_source_t *f : pl_mix_lista_fisicos()) {
+			pl_central_ouvir(obs_source_get_uuid(f), ouvir, origem);
+			obs_source_release(f);
+		}
+		return true;
+	}
 	obs_source_t *fonte = acharFonte(canal);
 	if (!fonte) {
 		return false;
@@ -471,6 +500,9 @@ void pl_central_transicao(const char *origem)
 
 float pl_central_posicao(const char *canal)
 {
+	if (ehMesa(canal)) {
+		return posicaoDeMul(pl_mix_mesa());
+	}
 	obs_source_t *fonte = acharFonte(canal);
 	if (!fonte) {
 		return -1.0f;
@@ -482,6 +514,9 @@ float pl_central_posicao(const char *canal)
 
 bool pl_central_esta_mudo(const char *canal)
 {
+	if (ehMesa(canal)) {
+		return pl_mix_mesa_muda();
+	}
 	obs_source_t *fonte = acharFonte(canal);
 	bool mudo = fonte && obs_source_muted(fonte);
 	obs_source_release(fonte);

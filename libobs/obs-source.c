@@ -218,6 +218,7 @@ static bool obs_source_init(struct obs_source *source)
 {
 	source->user_volume = 1.0f;
 	source->monitoring_volume = 1.0f;
+	source->bus_volume = 1.0f;
 	source->volume = 1.0f;
 	source->sync_offset = 0;
 	source->balance = 0.5f;
@@ -704,6 +705,7 @@ obs_source_t *obs_source_duplicate(obs_source_t *source, const char *new_name, b
 	new_source->sync_offset = source->sync_offset;
 	new_source->user_volume = source->user_volume;
 	new_source->monitoring_volume = source->monitoring_volume;
+	new_source->bus_volume = source->bus_volume;
 	new_source->user_muted = source->user_muted;
 	new_source->volume = source->volume;
 	new_source->muted = source->muted;
@@ -4602,6 +4604,22 @@ float obs_source_get_monitoring_volume(const obs_source_t *source)
 	return obs_source_valid(source, "obs_source_get_monitoring_volume") ? source->monitoring_volume : 0.0f;
 }
 
+/* somun (05/12): master Mesa / grupo — multiplica o volume da transmissão (não o do fone) */
+void obs_source_set_bus_volume(obs_source_t *source, float volume)
+{
+	if (obs_source_valid(source, "obs_source_set_bus_volume")) {
+		if (!(volume >= 0.0f)) {
+			volume = 0.0f;
+		}
+		source->bus_volume = volume;
+	}
+}
+
+float obs_source_get_bus_volume(const obs_source_t *source)
+{
+	return obs_source_valid(source, "obs_source_get_bus_volume") ? source->bus_volume : 0.0f;
+}
+
 void obs_source_set_sync_offset(obs_source_t *source, int64_t offset)
 {
 	if (obs_source_valid(source, "obs_source_set_sync_offset")) {
@@ -5263,12 +5281,15 @@ static float get_source_volume(obs_source_t *source, uint64_t os_time)
 	bool muted = !source->enabled || source->muted || (source->push_to_mute_enabled && push_to_mute_active) ||
 		     (source->push_to_talk_enabled && !push_to_talk_active);
 
-	if (muted || close_float(source->volume, 0.0f, 0.0001f))
+	/* somun (05/12): o master Mesa / grupo multiplica o fader do canal */
+	float vol = source->volume * source->bus_volume;
+
+	if (muted || close_float(vol, 0.0f, 0.0001f))
 		return 0.0f;
-	if (close_float(source->volume, 1.0f, 0.0001f))
+	if (close_float(vol, 1.0f, 0.0001f))
 		return 1.0f;
 
-	return source->volume;
+	return vol;
 }
 
 static inline void multiply_output_audio(obs_source_t *source, size_t mix, size_t channels, float vol)

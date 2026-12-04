@@ -191,6 +191,49 @@ float volumeParaPosicao(float mul)
 	return obs_fader_get_deflection(curva());
 }
 
+/* "−3,0 dB" do jeito do desenho da mesa (vírgula e o sinal de menos tipográfico) */
+QString textoDb(float mul)
+{
+	float db = obs_mul_to_db(mul);
+	if (!std::isfinite(db) || db < -95.0f) {
+		return QString::fromUtf8("−∞");
+	}
+	return QString("%1 dB").arg(QString::number(db, 'f', 1).replace('.', ',').replace('-', QChar(0x2212)));
+}
+
+/* este som está num canal global (1–6 ou da placa)? */
+bool ehGlobal(obs_source_t *fonte)
+{
+	for (int ch = 1; ch <= PL_SOM_ULTIMO_CANAL; ch++) {
+		if (!pl_som_canal_global(ch)) {
+			continue;
+		}
+		obs_source_t *g = obs_get_output_source(ch);
+		bool igual = g == fonte;
+		obs_source_release(g);
+		if (igual) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* 05/12, pedido 07: os efeitos de um som do Programa (Projeção, vídeo, som do computador), que não
+ * mora na janela Som: uma janelinha só com a linha de efeitos dele */
+void abrirEfeitos(QWidget *de, obs_source_t *fonte)
+{
+	auto *janela = new QDialog(de ? de->window() : nullptr);
+	janela->setAttribute(Qt::WA_DeleteOnClose);
+	janela->setWindowTitle(
+		QString::fromUtf8(obs_module_text("Som.FxTitle")).arg(QString::fromUtf8(obs_source_get_name(fonte))));
+	janela->setMinimumWidth(300);
+	auto *col = new QVBoxLayout(janela);
+	col->setContentsMargins(14, 12, 14, 12);
+	col->addWidget(pl_efeitos_canal_create(janela, fonte));
+	col->addStretch(1);
+	janela->show();
+}
+
 /* ------------------------------------------------------------------------- */
 /* Um canal                                                                  */
 
@@ -572,7 +615,15 @@ public:
 			obs_source_release(target);
 			obs_source_release(scene);
 		} else if (chosen == filters) {
-			abrirJanelaSom(this); /* 03/12: os efeitos moram no canal, na janela Som */
+			/* 03/12: os efeitos do físico moram no canal, na janela Som; 05/12: os do Programa numa
+			 * janelinha própria (eles não entram na janela Som) */
+			obs_source_t *target = obs_weak_source_get_source(source);
+			if (target && !janela && !pl_mix_eh_fisico(target, isGlobal)) {
+				abrirEfeitos(this, target);
+			} else {
+				abrirJanelaSom(this);
+			}
+			obs_source_release(target);
 		} else if (chosen == advanced) {
 			auto *main = static_cast<QWidget *>(obs_frontend_get_main_window());
 			QAction *open = main ? main->findChild<QAction *>("actionAdvAudioProperties") : nullptr;
@@ -792,6 +843,197 @@ private:
 };
 
 /* ------------------------------------------------------------------------- */
+/* 05/12, pedido 07: o master "Mesa" (tudo que está na janela Som)            */
+
+class MesaCard : public QFrame {
+public:
+	explicit MesaCard(QWidget *parent) : QFrame(parent)
+	{
+		setFixedWidth(96);
+		setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
+		auto *outer = new QVBoxLayout(this);
+		outer->setContentsMargins(4, 4, 4, 2);
+		outer->setSpacing(4);
+
+		auto *faderRow = new QHBoxLayout();
+		faderRow->setContentsMargins(0, 0, 0, 0);
+		faderRow->setSpacing(6);
+		faderRow->addStretch(1);
+		slider = new QSlider(Qt::Vertical, this);
+		slider->setRange(0, 1000);
+		slider->setPageStep(50);
+		slider->setFocusPolicy(Qt::NoFocus);
+		slider->setMinimumHeight(70);
+		/* um pouco mais largo que os canais (desenho dela) */
+		slider->setStyleSheet(
+			QString("QSlider::groove:vertical { background: %1; width: 12px; border-radius: 6px; }"
+				"QSlider::handle:vertical { background: %2; height: 16px; margin: 0 -10px;"
+				" border-radius: 3px; }"
+				"QSlider::add-page:vertical, QSlider::sub-page:vertical { background: transparent; }")
+				.arg(QString(SOMUN_LINE))
+				.arg(QString(SOMUN_WHITE)));
+		faderRow->addWidget(slider);
+		meter = new Meter(this, true);
+		faderRow->addWidget(meter);
+		faderRow->addStretch(1);
+		outer->addLayout(faderRow, 1);
+		connect(slider, &QSlider::valueChanged, this, [this](int value) {
+			if (!syncing) {
+				pl_central_volume(PL_MESA_ID, (float)value / 1000.0f, PL_ORIGEM_TELA);
+			}
+		});
+
+		name = new NomeLabel(QString::fromUtf8(obs_module_text("Som.Mesa")), this);
+		name->setAlignment(Qt::AlignCenter);
+		name->setCursor(Qt::PointingHandCursor);
+		name->setToolTip(QString::fromUtf8(obs_module_text("Som.MesaTip")));
+		outer->addWidget(name);
+		legenda = new NomeLabel(this);
+		legenda->setAlignment(Qt::AlignCenter);
+		legenda->setStyleSheet(QString("color: %1; font-size: 11px;").arg(SOMUN_GRAY));
+		outer->addWidget(legenda);
+		volume = new NomeLabel(this);
+		volume->setAlignment(Qt::AlignCenter);
+		volume->setStyleSheet(QString("color: %1;").arg(SOMUN_GRAY));
+		outer->addWidget(volume);
+		name->installEventFilter(this);
+		volume->installEventFilter(this);
+
+		setContextMenuPolicy(Qt::CustomContextMenu);
+		connect(this, &QWidget::customContextMenuRequested, this, [this](const QPoint &pos) {
+			QMenu menu(this);
+			QAction *muda = menu.addAction(QString::fromUtf8(obs_module_text("Audio.Mute")));
+			muda->setCheckable(true);
+			muda->setChecked(pl_mix_mesa_muda());
+			QAction *ouvir = menu.addAction(QString::fromUtf8(obs_module_text("Som.MesaListen")));
+			menu.addSeparator();
+			QAction *abrir = menu.addAction(QString::fromUtf8(obs_module_text("Som.MesaOpen")));
+			QAction *chosen = menu.exec(mapToGlobal(pos));
+			if (chosen == muda) {
+				pl_central_alternar_mudo(PL_MESA_ID, PL_ORIGEM_TELA);
+			} else if (chosen == ouvir) {
+				pl_central_ouvir(PL_MESA_ID, true, PL_ORIGEM_TELA);
+			} else if (chosen == abrir) {
+				abrirJanelaSom(this);
+			}
+			refresh();
+		});
+	}
+
+	~MesaCard() override { soltar(); }
+
+	/* os canais físicos de agora (com referência; esta função solta) */
+	void setFisicos(std::vector<obs_source_t *> &lista)
+	{
+		bool igual = lista.size() == fios.size();
+		for (size_t i = 0; igual && i < lista.size(); i++) {
+			igual = obs_weak_source_references_source(fios[i]->fonte, lista[i]);
+		}
+		if (!igual) {
+			soltar();
+			for (obs_source_t *f : lista) {
+				auto *fio = new Fio();
+				fio->fonte = obs_source_get_weak_source(f);
+				fio->medidor = obs_volmeter_create(OBS_FADER_LOG);
+				obs_volmeter_attach_source(fio->medidor, f);
+				obs_volmeter_add_callback(fio->medidor, nivel, fio);
+				fios.push_back(fio);
+			}
+			int n = (int)lista.size();
+			legenda->setText(n == 1 ? QString::fromUtf8(obs_module_text("Som.MesaSub1"))
+						: QString::fromUtf8(obs_module_text("Som.MesaSub")).arg(n));
+		}
+		for (obs_source_t *f : lista) {
+			obs_source_release(f);
+		}
+	}
+
+	void refresh()
+	{
+		bool muda = pl_mix_mesa_muda();
+		float mul = pl_mix_mesa();
+		if (!slider->isSliderDown()) {
+			int wanted = (int)std::lround(pl_central_posicao(PL_MESA_ID) * 1000.0f);
+			if (slider->value() != wanted) {
+				syncing = true;
+				slider->setValue(wanted);
+				syncing = false;
+			}
+		}
+		QString valor = muda ? QString::fromUtf8(obs_module_text("Audio.Muted")) : textoDb(mul);
+		if (volume->text() != valor) {
+			volume->setText(valor);
+		}
+		if (mostrouMuda != (int)muda) {
+			mostrouMuda = (int)muda;
+			name->setStyleSheet(
+				QString("color: %1; font-weight: 700;").arg(muda ? SOMUN_GRAY : SOMUN_TEXT));
+		}
+		/* o medidor: o canal mais alto, depois do master */
+		float pico = -60.0f;
+		for (Fio *fio : fios) {
+			pico = std::max(pico, fio->pico.load());
+		}
+		if (muda || mul <= 0.0f) {
+			pico = -60.0f;
+		} else {
+			pico += obs_mul_to_db(mul);
+		}
+		meter->setPeak(pico);
+	}
+
+protected:
+	bool eventFilter(QObject *watched, QEvent *event) override
+	{
+		if ((watched == name || watched == volume) && event->type() == QEvent::MouseButtonRelease) {
+			auto *mouse = static_cast<QMouseEvent *>(event);
+			if (mouse->button() == Qt::LeftButton) {
+				pl_central_alternar_mudo(PL_MESA_ID, PL_ORIGEM_TELA);
+				refresh();
+				return true;
+			}
+		}
+		return QFrame::eventFilter(watched, event);
+	}
+
+private:
+	struct Fio {
+		obs_weak_source_t *fonte = nullptr;
+		obs_volmeter_t *medidor = nullptr;
+		std::atomic<float> pico{-60.0f};
+	};
+
+	static void nivel(void *data, const float magnitude[MAX_AUDIO_CHANNELS], const float peak[MAX_AUDIO_CHANNELS],
+			  const float inputPeak[MAX_AUDIO_CHANNELS])
+	{
+		(void)magnitude;
+		(void)inputPeak;
+		static_cast<Fio *>(data)->pico.store(peak[0]);
+	}
+
+	void soltar()
+	{
+		for (Fio *fio : fios) {
+			obs_volmeter_remove_callback(fio->medidor, nivel, fio);
+			obs_volmeter_detach_source(fio->medidor);
+			obs_volmeter_destroy(fio->medidor);
+			obs_weak_source_release(fio->fonte);
+			delete fio;
+		}
+		fios.clear();
+	}
+
+	std::vector<Fio *> fios;
+	QSlider *slider = nullptr;
+	Meter *meter = nullptr;
+	QLabel *name = nullptr;
+	QLabel *legenda = nullptr;
+	QLabel *volume = nullptr;
+	bool syncing = false;
+	int mostrouMuda = -1;
+};
+
+/* ------------------------------------------------------------------------- */
 /* O painel                                                                  */
 
 class AudioDock : public QWidget {
@@ -875,7 +1117,22 @@ public:
 		row->setSpacing(upright ? 18 : 6);
 		row->addStretch(1);
 		area->setWidget(holder);
-		outer->addWidget(area, 1);
+		if (upright && !janela) {
+			/* 05/12, pedido 07: o master Mesa à esquerda, uma linha, e os faders do Programa */
+			auto *meio = new QHBoxLayout();
+			meio->setContentsMargins(0, 0, 0, 0);
+			meio->setSpacing(12);
+			mesa = new MesaCard(this);
+			meio->addWidget(mesa);
+			auto *divisa = new QFrame(this);
+			divisa->setFixedWidth(1);
+			divisa->setStyleSheet(QString("background: %1;").arg(SOMUN_LINE));
+			meio->addWidget(divisa);
+			meio->addWidget(area, 1);
+			outer->addLayout(meio, 1);
+		} else {
+			outer->addWidget(area, 1);
+		}
 
 		connect(devices, &QComboBox::currentIndexChanged, this, [this](int index) { chooseDevice(index); });
 		connect(all, &QPushButton::clicked, this, [this](bool on) {
@@ -883,6 +1140,10 @@ public:
 				if (card->isVisible()) {
 					card->setListening(on);
 				}
+			}
+			/* 05/12: os canais da Mesa não estão no painel, mas também entram no "ouvir tudo" */
+			if (mesa) {
+				pl_central_ouvir(PL_MESA_ID, on, PL_ORIGEM_TELA);
 			}
 		});
 
@@ -1032,51 +1293,32 @@ private:
 		return cards[index];
 	}
 
-	/* Monta a lista: os canais globais (mesa, microfone, som do PC) e os sons da cena no ar. */
+	/* Monta a lista (05/12, pedido 07): na janela Som só o físico (placa, microfones, celulares); no
+	 * painel da mesa o master Mesa e os faders do Programa (som do computador sempre; Projeção e
+	 * vídeos quando estão na prévia ou no ar); no painel antigo, tudo. */
 	void rebuild()
 	{
-		std::vector<std::pair<obs_source_t *, bool>> wanted;
-		for (int channel = 1; channel <= PL_SOM_ULTIMO_CANAL; channel++) {
-			if (!pl_som_canal_global(channel)) {
-				continue;
-			}
-			obs_source_t *source = obs_get_output_source(channel);
-			if (!source) {
-				continue;
-			}
-			if (obs_source_audio_active(source)) {
-				wanted.emplace_back(source, true);
-			} else {
-				obs_source_release(source);
-			}
-		}
-
-		struct Walk {
-			std::vector<std::pair<obs_source_t *, bool>> *list;
-		} walk{&wanted};
-		obs_enum_sources(
-			[](void *data, obs_source_t *source) {
-				auto *list = static_cast<Walk *>(data)->list;
-				uint32_t flags = obs_source_get_output_flags(source);
-				if ((flags & OBS_SOURCE_AUDIO) != 0 && obs_source_audio_active(source) &&
-				    obs_source_active(source)) {
-					bool already = false;
-					for (auto &entry : *list) {
-						if (entry.first == source) {
-							already = true;
-							break;
-						}
-					}
-					if (!already) {
-						obs_source_t *held = obs_source_get_ref(source);
-						if (held) {
-							list->emplace_back(held, false);
-						}
+		std::vector<obs_source_t *> lista;
+		if (upright && !janela) {
+			std::vector<obs_source_t *> fisicos = pl_mix_lista_fisicos();
+			mesa->setFisicos(fisicos);
+			lista = pl_mix_lista_programa();
+		} else {
+			lista = pl_mix_lista_fisicos();
+			if (!janela) {
+				for (obs_source_t *f : pl_mix_lista_programa()) {
+					if (std::find(lista.begin(), lista.end(), f) == lista.end()) {
+						lista.push_back(f);
+					} else {
+						obs_source_release(f);
 					}
 				}
-				return true;
-			},
-			&walk);
+			}
+		}
+		std::vector<std::pair<obs_source_t *, bool>> wanted;
+		for (obs_source_t *f : lista) {
+			wanted.emplace_back(f, ehGlobal(f));
+		}
 
 		size_t used = 0;
 		for (auto &entry : wanted) {
@@ -1113,6 +1355,9 @@ private:
 				entry->refresh();
 			}
 		}
+		if (mesa) {
+			mesa->refresh();
+		}
 		/* O botão só aparece quando a cena no ar está calando algum som. */
 		together->setVisible(pl_scene_audio_has_silenced());
 		together->setText(QString::fromUtf8(
@@ -1130,6 +1375,7 @@ private:
 	QHBoxLayout *row = nullptr;
 	QTimer *timer = nullptr;
 	std::vector<Card *> cards;
+	MesaCard *mesa = nullptr;
 	int ticks = 0;
 };
 

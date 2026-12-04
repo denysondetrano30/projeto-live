@@ -48,6 +48,28 @@ int pl_mix_atraso_fone_ms(void);
 /* 04/12: o aparelho do Windows escolhido para o fone está preso por outro programa (fone mudo) */
 bool pl_mix_fone_preso(void);
 
+/* ---- 05/12, pedido 07: o master "Mesa" (tudo que é físico) e o bloco Programa ---------------- */
+/* id fixo do master Mesa na central de comandos */
+#define PL_MESA_ID "somun:mesa"
+float pl_mix_mesa(void); /* multiplicador, 1.0 = 0 dB */
+void pl_mix_mesa_set(float mul);
+bool pl_mix_mesa_muda(void);
+void pl_mix_mesa_muda_set(bool muda);
+
+/* este som é físico (vai no master Mesa e na janela Som)? Canais globais menos o som do computador,
+ * e o áudio dos celulares. O resto (Projeção, vídeos, som do computador) é do bloco Programa. */
+struct obs_source;
+bool pl_mix_eh_fisico(struct obs_source *fonte, bool global);
+/* o som do computador (fica sempre no bloco Programa, decisão dela 04/12) */
+bool pl_mix_eh_computador(struct obs_source *fonte);
+
 #ifdef __cplusplus
 }
+
+#include <vector>
+/* listas com referência (quem chama solta com obs_source_release) */
+/* o físico: canais globais (placa, microfones) e celulares com som no ar */
+std::vector<struct obs_source *> pl_mix_lista_fisicos(void);
+/* o bloco Programa: o som do computador (sempre) e os sons da prévia e do ar que não são físicos */
+std::vector<struct obs_source *> pl_mix_lista_programa(void);
 #endif

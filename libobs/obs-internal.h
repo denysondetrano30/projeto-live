@@ -894,6 +894,8 @@ struct obs_source {
 	float user_volume;
 	/* somun (03/12): volume do canal no fone, separado do fader da transmissão */
 	float monitoring_volume;
+	/* somun (05/12): master Mesa / grupo, multiplicado no volume da transmissão */
+	float bus_volume;
 	float volume;
 	int64_t sync_offset;
 	int64_t last_sync_offset;
