@@ -36,6 +36,7 @@
 #include <QCheckBox>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QMessageBox>
 #include <QSpinBox>
 #include <QComboBox>
 #include <QFrame>
@@ -531,6 +532,9 @@ public:
 		}
 		/* 04/12: apertar para falar / calar (veio das Configurações › Som do computador) */
 		QAction *push = menu.addAction(QString::fromUtf8(obs_module_text("Som.PushMenu")));
+		/* 04/12: na janela Som, tirar o canal (aparelho do computador ou uma entrada da placa) */
+		QAction *tirarCanal = janela ? menu.addAction(QString::fromUtf8(obs_module_text("Som.RemoveChannel")))
+					     : nullptr;
 		menu.addSeparator();
 		QAction *filters = menu.addAction(QString::fromUtf8(obs_module_text("AudioFilters.Menu")));
 		QAction *advanced = menu.addAction(QString::fromUtf8(obs_module_text("AudioFilters.AdvancedMenu")));
@@ -539,7 +543,21 @@ public:
 		if (!chosen) {
 			return;
 		}
-		if (chosen == push) {
+		if (tirarCanal && chosen == tirarCanal) {
+			obs_source_t *target = obs_weak_source_get_source(source);
+			if (target) {
+				QString pergunta = QString::fromUtf8(obs_module_text("Som.RemoveChannelAsk"))
+							   .arg(QString::fromUtf8(obs_source_get_name(target)));
+				if (QMessageBox::question(this, QString::fromUtf8(obs_module_text("Som.Title")),
+							  pergunta) == QMessageBox::Yes &&
+				    !pl_som_canal_tirar(target)) {
+					QMessageBox::information(
+						this, QString::fromUtf8(obs_module_text("Som.Title")),
+						QString::fromUtf8(obs_module_text("Som.RemoveChannelNo")));
+				}
+				obs_source_release(target);
+			}
+		} else if (chosen == push) {
 			apertarParaFalar();
 		} else if (chosen == muteAction) {
 			toggleMute();

@@ -41,6 +41,8 @@ bool pl_som_placa_nome(size_t i, char *nome, size_t tam);
 /* liga a placa (cria um canal por entrada; devolve quantos) e tira */
 int pl_som_placa_ligar(const char *driver);
 void pl_som_placa_tirar(const char *driver);
+/* 04/12: tira um canal só (placa ou computador). false se não é um canal da janela Som. */
+bool pl_som_canal_tirar(struct obs_source *fonte);
 /* placas ligadas agora */
 size_t pl_som_placas_ligadas(void);
 bool pl_som_placa_ligada_nome(size_t i, char *driver, size_t tam);

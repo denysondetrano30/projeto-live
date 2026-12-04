@@ -371,6 +371,55 @@ void pl_som_placa_tirar(const char *driver)
 	pl_som_salvar();
 }
 
+/* 04/12: tira um canal só (da placa ou do computador); a placa some quando fica sem canais */
+bool pl_som_canal_tirar(struct obs_source *fonte)
+{
+	if (!fonte) {
+		return false;
+	}
+	for (int ch = 1; ch <= 6; ch++) {
+		obs_source_t *g = obs_get_output_source(ch);
+		bool igual = g == fonte;
+		obs_source_release(g);
+		if (igual) {
+			obs_set_output_source(ch, nullptr);
+			obs_frontend_save();
+			return true;
+		}
+	}
+	bool achou = false;
+	{
+		std::lock_guard<std::mutex> lock(placasMutex);
+		for (size_t i = 0; i < placas.size() && !achou; i++) {
+			Placa &p = placas[i];
+			for (size_t j = 0; j < p.canais.size(); j++) {
+				CanalDaPlaca &c = p.canais[j];
+				if (c.fonte != fonte) {
+					continue;
+				}
+				if (c.saida > 0) {
+					obs_source_t *atual = obs_get_output_source(c.saida);
+					if (atual == c.fonte) {
+						obs_set_output_source(c.saida, nullptr);
+					}
+					obs_source_release(atual);
+				}
+				obs_source_release(c.fonte);
+				p.canais.erase(p.canais.begin() + (long)j);
+				if (p.canais.empty()) {
+					placas.erase(placas.begin() + (long)i);
+				}
+				achou = true;
+				break;
+			}
+		}
+	}
+	if (achou) {
+		pl_som_salvar();
+	}
+	return achou;
+}
+
 size_t pl_som_placas_ligadas(void)
 {
 	std::lock_guard<std::mutex> lock(placasMutex);
