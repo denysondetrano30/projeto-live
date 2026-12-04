@@ -62,6 +62,7 @@
 #include <atomic>
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -232,6 +233,90 @@ void abrirEfeitos(QWidget *de, obs_source_t *fonte)
 	col->addWidget(pl_efeitos_canal_create(janela, fonte));
 	col->addStretch(1);
 	janela->show();
+}
+
+/* 05/12, pedido 07 etapa 2: "Agrupar" — escolher os canais (e o nome, se o grupo é novo). Com grupoId,
+ * muda os canais de um grupo que já existe. Um canal fica em um grupo só: marcar um canal de outro grupo
+ * o tira de lá. */
+void dialogoAgrupar(QWidget *de, const std::string &grupoId, const std::string &canalInicial)
+{
+	PlGrupo atual;
+	bool novo = grupoId.empty() || !pl_mix_grupo_achar(grupoId.c_str(), atual);
+	QDialog dialogo(de ? de->window() : nullptr);
+	dialogo.setWindowTitle(QString::fromUtf8(obs_module_text(novo ? "Som.Agrupar" : "Som.GrupoCanais")));
+	dialogo.setMinimumWidth(320);
+	auto *col = new QVBoxLayout(&dialogo);
+	col->setContentsMargins(16, 14, 16, 12);
+	col->setSpacing(8);
+	QLineEdit *nome = nullptr;
+	if (novo) {
+		col->addWidget(new QLabel(QString::fromUtf8(obs_module_text("Som.GrupoNome")), &dialogo));
+		nome = new QLineEdit(&dialogo);
+		nome->setPlaceholderText(QString::fromUtf8(obs_module_text("Som.GrupoNomeEx")));
+		col->addWidget(nome);
+	}
+	auto *dica = new QLabel(QString::fromUtf8(obs_module_text("Som.AgruparDica")), &dialogo);
+	dica->setWordWrap(true);
+	dica->setStyleSheet(QString("color: %1;").arg(SOMUN_GRAY));
+	col->addWidget(dica);
+	std::vector<std::pair<QCheckBox *, std::string>> caixas;
+	std::vector<PlGrupo> todos = pl_mix_grupos();
+	for (obs_source_t *f : pl_mix_lista_fisicos()) {
+		std::string uuid = obs_source_get_uuid(f);
+		QString texto = QString::fromUtf8(obs_source_get_name(f));
+		std::string dono = pl_mix_grupo_do_canal(uuid.c_str());
+		if (!dono.empty() && dono != grupoId) {
+			for (const PlGrupo &g : todos) {
+				if (g.id == dono) {
+					texto += QString::fromUtf8(" · ") + QString::fromUtf8(g.nome.c_str());
+				}
+			}
+		}
+		auto *caixa = new QCheckBox(texto, &dialogo);
+		caixa->setChecked(novo ? uuid == canalInicial
+				       : std::find(atual.canais.begin(), atual.canais.end(), uuid) !=
+						  atual.canais.end());
+		col->addWidget(caixa);
+		caixas.emplace_back(caixa, uuid);
+		obs_source_release(f);
+	}
+	auto *botoes = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialogo);
+	QObject::connect(botoes, &QDialogButtonBox::accepted, &dialogo, &QDialog::accept);
+	QObject::connect(botoes, &QDialogButtonBox::rejected, &dialogo, &QDialog::reject);
+	col->addWidget(botoes);
+	if (nome) {
+		nome->setFocus();
+	}
+	if (dialogo.exec() != QDialog::Accepted) {
+		return;
+	}
+	std::vector<std::string> escolhidos;
+	for (auto &c : caixas) {
+		if (c.first->isChecked()) {
+			escolhidos.push_back(c.second);
+		}
+	}
+	if (novo) {
+		QString n = nome->text().trimmed();
+		if (n.isEmpty()) {
+			n = QString::fromUtf8(obs_module_text("Som.GrupoNomePadrao"));
+		}
+		if (!escolhidos.empty()) {
+			pl_mix_grupo_criar(n.toUtf8().constData(), escolhidos);
+		}
+	} else {
+		/* manter também os canais do grupo que não estão ligados agora (não aparecem na lista) */
+		for (const std::string &c : atual.canais) {
+			bool listado = std::any_of(caixas.begin(), caixas.end(),
+						   [&](const std::pair<QCheckBox *, std::string> &p) {
+							   return p.second == c;
+						   });
+			if (!listado) {
+				escolhidos.push_back(c);
+			}
+		}
+		pl_mix_grupo_canais_set(grupoId.c_str(), escolhidos);
+	}
 }
 
 /* ------------------------------------------------------------------------- */
@@ -578,6 +663,20 @@ public:
 		/* 04/12: na janela Som, tirar o canal (aparelho do computador ou uma entrada da placa) */
 		QAction *tirarCanal = janela ? menu.addAction(QString::fromUtf8(obs_module_text("Som.RemoveChannel")))
 					     : nullptr;
+		/* 05/12, pedido 07 etapa 2: grupos (só na janela Som) */
+		QAction *agrupar = nullptr;
+		QAction *tirarGrupo = nullptr;
+		std::string meuGrupo;
+		if (janela) {
+			menu.addSeparator();
+			meuGrupo = pl_mix_grupo_do_canal(uuid().c_str());
+			PlGrupo g;
+			if (!meuGrupo.empty() && pl_mix_grupo_achar(meuGrupo.c_str(), g)) {
+				tirarGrupo = menu.addAction(QString::fromUtf8(obs_module_text("Som.GrupoTirar"))
+								    .arg(QString::fromUtf8(g.nome.c_str())));
+			}
+			agrupar = menu.addAction(QString::fromUtf8(obs_module_text("Som.Agrupar")));
+		}
 		menu.addSeparator();
 		QAction *filters = menu.addAction(QString::fromUtf8(obs_module_text("AudioFilters.Menu")));
 		QAction *advanced = menu.addAction(QString::fromUtf8(obs_module_text("AudioFilters.AdvancedMenu")));
@@ -586,7 +685,11 @@ public:
 		if (!chosen) {
 			return;
 		}
-		if (tirarCanal && chosen == tirarCanal) {
+		if (agrupar && chosen == agrupar) {
+			dialogoAgrupar(this, std::string(), uuid());
+		} else if (tirarGrupo && chosen == tirarGrupo) {
+			pl_mix_grupo_tirar_canal(uuid().c_str());
+		} else if (tirarCanal && chosen == tirarCanal) {
 			obs_source_t *target = obs_weak_source_get_source(source);
 			if (target) {
 				QString pergunta = QString::fromUtf8(obs_module_text("Som.RemoveChannelAsk"))
@@ -847,8 +950,10 @@ private:
 
 class MesaCard : public QFrame {
 public:
-	explicit MesaCard(QWidget *parent) : QFrame(parent)
+	/* 05/12, etapa 2: a mesma faixa serve para um grupo (id "somun:grupo:N"), na janela Som */
+	explicit MesaCard(QWidget *parent, const char *id = PL_MESA_ID) : QFrame(parent), id(id)
 	{
+		grupo = pl_mix_eh_grupo(id);
 		setFixedWidth(96);
 		setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
 		auto *outer = new QVBoxLayout(this);
@@ -879,7 +984,7 @@ public:
 		outer->addLayout(faderRow, 1);
 		connect(slider, &QSlider::valueChanged, this, [this](int value) {
 			if (!syncing) {
-				pl_central_volume(PL_MESA_ID, (float)value / 1000.0f, PL_ORIGEM_TELA);
+				pl_central_volume(this->id.c_str(), (float)value / 1000.0f, PL_ORIGEM_TELA);
 			}
 		});
 
@@ -892,6 +997,16 @@ public:
 		legenda->setAlignment(Qt::AlignCenter);
 		legenda->setStyleSheet(QString("color: %1; font-size: 11px;").arg(SOMUN_GRAY));
 		outer->addWidget(legenda);
+		if (grupo) {
+			/* clicar em "▸ 3 canais" abre ou recolhe os canais do grupo */
+			legenda->setCursor(Qt::PointingHandCursor);
+			legenda->setToolTip(QString::fromUtf8(obs_module_text("Som.GrupoAbrirTip")));
+			legenda->installEventFilter(this);
+			name->setToolTip(QString::fromUtf8(obs_module_text("Som.GrupoTip")));
+			setObjectName("somunGrupo");
+			setStyleSheet(
+				QString("QFrame#somunGrupo { background: %1; border-radius: 6px; }").arg(SOMUN_PANEL2));
+		}
 		volume = new NomeLabel(this);
 		volume->setAlignment(Qt::AlignCenter);
 		volume->setStyleSheet(QString("color: %1;").arg(SOMUN_GRAY));
@@ -901,6 +1016,10 @@ public:
 
 		setContextMenuPolicy(Qt::CustomContextMenu);
 		connect(this, &QWidget::customContextMenuRequested, this, [this](const QPoint &pos) {
+			if (grupo) {
+				menuDoGrupo(pos);
+				return;
+			}
 			QMenu menu(this);
 			QAction *muda = menu.addAction(QString::fromUtf8(obs_module_text("Audio.Mute")));
 			muda->setCheckable(true);
@@ -922,6 +1041,56 @@ public:
 
 	~MesaCard() override { soltar(); }
 
+	const std::string &idDoMaster() const { return id; }
+
+	/* 05/12, etapa 2: o menu da faixa do grupo */
+	void menuDoGrupo(const QPoint &pos)
+	{
+		PlGrupo g;
+		if (!pl_mix_grupo_achar(id.c_str(), g)) {
+			return;
+		}
+		QMenu menu(this);
+		QAction *muda = menu.addAction(QString::fromUtf8(obs_module_text("Audio.Mute")));
+		muda->setCheckable(true);
+		muda->setChecked(g.muda);
+		QAction *ouvir = menu.addAction(QString::fromUtf8(obs_module_text("Som.GrupoListen")));
+		QAction *abrir = menu.addAction(
+			QString::fromUtf8(obs_module_text(g.recolhido ? "Som.GrupoAbrir" : "Som.GrupoRecolher")));
+		menu.addSeparator();
+		QAction *canais = menu.addAction(QString::fromUtf8(obs_module_text("Som.GrupoCanais")));
+		QAction *renomear = menu.addAction(QString::fromUtf8(obs_module_text("Som.GrupoRenomear")));
+		QAction *desfazer = menu.addAction(QString::fromUtf8(obs_module_text("Som.GrupoDesfazer")));
+		QAction *chosen = menu.exec(mapToGlobal(pos));
+		if (chosen == muda) {
+			pl_central_alternar_mudo(id.c_str(), PL_ORIGEM_TELA);
+		} else if (chosen == ouvir) {
+			pl_central_ouvir(id.c_str(), true, PL_ORIGEM_TELA);
+		} else if (chosen == abrir) {
+			pl_mix_grupo_recolher(id.c_str(), !g.recolhido);
+		} else if (chosen == canais) {
+			dialogoAgrupar(this, id, std::string());
+		} else if (chosen == renomear) {
+			bool ok = false;
+			QString novo = QInputDialog::getText(this,
+							     QString::fromUtf8(obs_module_text("Som.GrupoRenomear")),
+							     QString::fromUtf8(obs_module_text("Som.GrupoNome")),
+							     QLineEdit::Normal, QString::fromUtf8(g.nome.c_str()), &ok)
+					       .trimmed();
+			if (ok && !novo.isEmpty()) {
+				pl_mix_grupo_renomear(id.c_str(), novo.toUtf8().constData());
+			}
+		} else if (chosen == desfazer) {
+			QString pergunta = QString::fromUtf8(obs_module_text("Som.GrupoDesfazerAsk"))
+						   .arg(QString::fromUtf8(g.nome.c_str()));
+			if (QMessageBox::question(this, QString::fromUtf8(obs_module_text("Som.Title")), pergunta) ==
+			    QMessageBox::Yes) {
+				pl_mix_grupo_apagar(id.c_str());
+			}
+		}
+		refresh();
+	}
+
 	/* os canais físicos de agora (com referência; esta função solta) */
 	void setFisicos(std::vector<obs_source_t *> &lista)
 	{
@@ -939,9 +1108,8 @@ public:
 				obs_volmeter_add_callback(fio->medidor, nivel, fio);
 				fios.push_back(fio);
 			}
-			int n = (int)lista.size();
-			legenda->setText(n == 1 ? QString::fromUtf8(obs_module_text("Som.MesaSub1"))
-						: QString::fromUtf8(obs_module_text("Som.MesaSub")).arg(n));
+			contagem = (int)lista.size();
+			mostrouLegenda = -1;
 		}
 		for (obs_source_t *f : lista) {
 			obs_source_release(f);
@@ -952,8 +1120,36 @@ public:
 	{
 		bool muda = pl_mix_mesa_muda();
 		float mul = pl_mix_mesa();
+		int recolhido = -1;
+		if (grupo) {
+			PlGrupo g;
+			if (!pl_mix_grupo_achar(id.c_str(), g)) {
+				return;
+			}
+			muda = g.muda;
+			mul = g.vol;
+			recolhido = g.recolhido ? 1 : 0;
+			QString nome = QString::fromUtf8(g.nome.c_str());
+			if (name->text() != nome) {
+				name->setText(nome);
+			}
+		}
+		int chave = contagem * 4 + recolhido + 1;
+		if (mostrouLegenda != chave) {
+			mostrouLegenda = chave;
+			int n = contagem;
+			if (grupo) {
+				QString seta = QString::fromUtf8(recolhido == 1 ? "▸ " : "▾ ");
+				legenda->setText(seta +
+						 (n == 1 ? QString::fromUtf8(obs_module_text("Som.GrupoSub1"))
+							 : QString::fromUtf8(obs_module_text("Som.GrupoSub")).arg(n)));
+			} else {
+				legenda->setText(n == 1 ? QString::fromUtf8(obs_module_text("Som.MesaSub1"))
+							: QString::fromUtf8(obs_module_text("Som.MesaSub")).arg(n));
+			}
+		}
 		if (!slider->isSliderDown()) {
-			int wanted = (int)std::lround(pl_central_posicao(PL_MESA_ID) * 1000.0f);
+			int wanted = (int)std::lround(pl_central_posicao(id.c_str()) * 1000.0f);
 			if (slider->value() != wanted) {
 				syncing = true;
 				slider->setValue(wanted);
@@ -985,10 +1181,18 @@ public:
 protected:
 	bool eventFilter(QObject *watched, QEvent *event) override
 	{
+		if (grupo && watched == legenda && event->type() == QEvent::MouseButtonRelease) {
+			PlGrupo g;
+			if (pl_mix_grupo_achar(id.c_str(), g)) {
+				pl_mix_grupo_recolher(id.c_str(), !g.recolhido);
+			}
+			refresh();
+			return true;
+		}
 		if ((watched == name || watched == volume) && event->type() == QEvent::MouseButtonRelease) {
 			auto *mouse = static_cast<QMouseEvent *>(event);
 			if (mouse->button() == Qt::LeftButton) {
-				pl_central_alternar_mudo(PL_MESA_ID, PL_ORIGEM_TELA);
+				pl_central_alternar_mudo(id.c_str(), PL_ORIGEM_TELA);
 				refresh();
 				return true;
 			}
@@ -1023,6 +1227,10 @@ private:
 		fios.clear();
 	}
 
+	std::string id;
+	bool grupo = false;
+	int contagem = 0;
+	int mostrouLegenda = -1;
 	std::vector<Fio *> fios;
 	QSlider *slider = nullptr;
 	Meter *meter = nullptr;
@@ -1296,8 +1504,80 @@ private:
 	/* Monta a lista (05/12, pedido 07): na janela Som só o físico (placa, microfones, celulares); no
 	 * painel da mesa o master Mesa e os faders do Programa (som do computador sempre; Projeção e
 	 * vídeos quando estão na prévia ou no ar); no painel antigo, tudo. */
+	/* 05/12, pedido 07 etapa 2: na janela Som, cada grupo é uma faixa larga seguida dos canais dele
+	 * (escondidos quando recolhido); depois os canais sem grupo. */
+	void rebuildJanela()
+	{
+		std::vector<obs_source_t *> lista = pl_mix_lista_fisicos();
+		std::vector<PlGrupo> gs = pl_mix_grupos();
+		for (auto it = grupoCards.begin(); it != grupoCards.end();) {
+			bool existe =
+				std::any_of(gs.begin(), gs.end(), [&](const PlGrupo &g) { return g.id == it->first; });
+			if (existe) {
+				++it;
+			} else {
+				row->removeWidget(it->second);
+				it->second->deleteLater();
+				it = grupoCards.erase(it);
+				ordemAtual.clear();
+			}
+		}
+		std::vector<QWidget *> ordem;
+		std::vector<bool> posto(lista.size(), false);
+		size_t used = 0;
+		auto porCard = [&](obs_source_t *f, bool visivel) {
+			Card *w = card(used++);
+			if (!w->holds(f)) {
+				w->attach(f, ehGlobal(f));
+			}
+			w->setVisible(visivel);
+			ordem.push_back(w);
+		};
+		for (const PlGrupo &g : gs) {
+			MesaCard *&gc = grupoCards[g.id];
+			if (!gc) {
+				gc = new MesaCard(holder, g.id.c_str());
+			}
+			gc->setVisible(true);
+			ordem.push_back(gc);
+			std::vector<obs_source_t *> membros;
+			for (size_t i = 0; i < lista.size(); i++) {
+				if (!posto[i] && std::find(g.canais.begin(), g.canais.end(),
+							   obs_source_get_uuid(lista[i])) != g.canais.end()) {
+					posto[i] = true;
+					membros.push_back(obs_source_get_ref(lista[i]));
+					porCard(lista[i], !g.recolhido);
+				}
+			}
+			gc->setFisicos(membros);
+		}
+		for (size_t i = 0; i < lista.size(); i++) {
+			if (!posto[i]) {
+				porCard(lista[i], true);
+			}
+		}
+		for (obs_source_t *f : lista) {
+			obs_source_release(f);
+		}
+		for (size_t i = used; i < cards.size(); i++) {
+			cards[i]->detach();
+			cards[i]->setVisible(false);
+		}
+		if (ordem != ordemAtual) {
+			for (size_t i = 0; i < ordem.size(); i++) {
+				row->removeWidget(ordem[i]);
+				row->insertWidget((int)i, ordem[i]);
+			}
+			ordemAtual = ordem;
+		}
+	}
+
 	void rebuild()
 	{
+		if (janela) {
+			rebuildJanela();
+			return;
+		}
 		std::vector<obs_source_t *> lista;
 		if (upright && !janela) {
 			std::vector<obs_source_t *> fisicos = pl_mix_lista_fisicos();
@@ -1337,6 +1617,10 @@ private:
 
 	void tick()
 	{
+		/* na janela Som, abrir/recolher um grupo aparece na hora */
+		if (janela && ticks % 5 != 4) {
+			rebuildJanela();
+		}
 		if (++ticks % 5 == 0) {
 			rebuild();
 			checkDevice();
@@ -1358,6 +1642,9 @@ private:
 		if (mesa) {
 			mesa->refresh();
 		}
+		for (auto &g : grupoCards) {
+			g.second->refresh();
+		}
 		/* O botão só aparece quando a cena no ar está calando algum som. */
 		together->setVisible(pl_scene_audio_has_silenced());
 		together->setText(QString::fromUtf8(
@@ -1376,6 +1663,8 @@ private:
 	QTimer *timer = nullptr;
 	std::vector<Card *> cards;
 	MesaCard *mesa = nullptr;
+	std::map<std::string, MesaCard *> grupoCards;
+	std::vector<QWidget *> ordemAtual;
 	int ticks = 0;
 };
 

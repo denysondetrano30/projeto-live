@@ -63,10 +63,42 @@ bool pl_mix_eh_fisico(struct obs_source *fonte, bool global);
 /* o som do computador (fica sempre no bloco Programa, decisão dela 04/12) */
 bool pl_mix_eh_computador(struct obs_source *fonte);
 
+/* ---- 05/12, pedido 07 etapa 2: grupos na janela Som (ex.: "Bateria") ------------------------------ */
+/* id fixo de cada grupo na central de comandos: "somun:grupo:N" */
+#define PL_GRUPO_PREFIXO "somun:grupo:"
+bool pl_mix_eh_grupo(const char *id);
+
 #ifdef __cplusplus
 }
 
+#include <string>
 #include <vector>
+
+/* um grupo: os canais (uuid das fontes) somam num fader próprio, por baixo do master Mesa. Um canal fica
+ * em um grupo só. Recolhido = na janela Som só aparece a faixa do grupo (decisão dela 04/12: ao criar, já
+ * recolhido, mas dá para abrir). */
+struct PlGrupo {
+	std::string id;
+	std::string nome;
+	float vol = 1.0f; /* multiplicador, 1.0 = 0 dB */
+	bool muda = false;
+	bool recolhido = true;
+	std::vector<std::string> canais;
+};
+std::vector<PlGrupo> pl_mix_grupos(void);
+bool pl_mix_grupo_achar(const char *id, PlGrupo &grupo);
+/* o grupo deste canal ("" se não tem) */
+std::string pl_mix_grupo_do_canal(const char *uuid);
+/* cria (os canais saem do grupo antigo deles) e devolve o id */
+std::string pl_mix_grupo_criar(const std::string &nome, const std::vector<std::string> &canais);
+void pl_mix_grupo_canais_set(const char *id, const std::vector<std::string> &canais);
+void pl_mix_grupo_tirar_canal(const char *uuid);
+void pl_mix_grupo_apagar(const char *id);
+void pl_mix_grupo_renomear(const char *id, const std::string &nome);
+void pl_mix_grupo_vol_set(const char *id, float mul);
+void pl_mix_grupo_muda_set(const char *id, bool muda);
+void pl_mix_grupo_recolher(const char *id, bool recolhido);
+
 /* listas com referência (quem chama solta com obs_source_release) */
 /* o físico: canais globais (placa, microfones) e celulares com som no ar */
 std::vector<struct obs_source *> pl_mix_lista_fisicos(void);

@@ -164,6 +164,12 @@ const char *nomeDaMesa()
 	return obs_module_text("Som.Mesa");
 }
 
+/* 05/12, pedido 07 etapa 2: um grupo também não é uma fonte ("somun:grupo:N") */
+bool ehGrupo(const char *id, PlGrupo &g)
+{
+	return pl_mix_eh_grupo(id) && pl_mix_grupo_achar(id, g);
+}
+
 /* ---------------------------------------------------------------- canais */
 
 struct Canal {
@@ -215,19 +221,25 @@ void canaisMudaram();
 void atualizarCanais()
 {
 	std::vector<obs_source_t *> lista = listaAtual();
+	/* canais[0] é sempre o master Mesa; depois os grupos (etapa 2), depois as fontes */
+	std::vector<std::pair<std::string, std::string>> virtuais;
+	virtuais.emplace_back(PL_MESA_ID, nomeDaMesa());
+	for (const PlGrupo &g : pl_mix_grupos()) {
+		virtuais.emplace_back(g.id, g.nome);
+	}
+	size_t nv = virtuais.size();
 	bool mudou = false;
 	{
 		std::lock_guard<std::mutex> lock(canaisMutex);
-		/* canais[0] é sempre o master Mesa */
-		if (lista.size() + 1 != canais.size()) {
+		if (lista.size() + nv != canais.size()) {
 			mudou = true;
 		} else {
-			for (size_t i = 0; i < lista.size(); i++) {
-				if (canais[i + 1].id != obs_source_get_uuid(lista[i]) ||
-				    canais[i + 1].nome != obs_source_get_name(lista[i])) {
-					mudou = true;
-					break;
-				}
+			for (size_t i = 0; i < nv && !mudou; i++) {
+				mudou = canais[i].id != virtuais[i].first || canais[i].nome != virtuais[i].second;
+			}
+			for (size_t i = 0; i < lista.size() && !mudou; i++) {
+				mudou = canais[i + nv].id != obs_source_get_uuid(lista[i]) ||
+					canais[i + nv].nome != obs_source_get_name(lista[i]);
 			}
 		}
 		if (mudou) {
@@ -240,10 +252,12 @@ void atualizarCanais()
 				obs_weak_source_release(c.fonte);
 			}
 			canais.clear();
-			Canal mesa;
-			mesa.id = PL_MESA_ID;
-			mesa.nome = nomeDaMesa();
-			canais.push_back(mesa);
+			for (auto &v : virtuais) {
+				Canal c;
+				c.id = v.first;
+				c.nome = v.second;
+				canais.push_back(c);
+			}
 			for (obs_source_t *f : lista) {
 				Canal c;
 				c.id = obs_source_get_uuid(f);
@@ -403,6 +417,14 @@ bool pl_central_volume(const char *canal, float posicao, const char *origem)
 		avisar("volume", PL_MESA_ID, nomeDaMesa(), posicaoDeMul(pl_mix_mesa()), false, origemAtual);
 		return true;
 	}
+	PlGrupo g;
+	if (ehGrupo(canal, g)) {
+		ComOrigem com(origem);
+		pl_mix_grupo_vol_set(canal, mulDePosicao(posicao));
+		volumeMudouPorFora(g.id, origemAtual);
+		avisar("volume", g.id.c_str(), g.nome.c_str(), posicaoDeMul(mulDePosicao(posicao)), false, origemAtual);
+		return true;
+	}
 	obs_source_t *fonte = acharFonte(canal);
 	if (!fonte) {
 		return false;
@@ -421,6 +443,13 @@ bool pl_central_mudo(const char *canal, bool mudo, const char *origem)
 		avisar("mudo", PL_MESA_ID, nomeDaMesa(), 0.0f, mudo, origemAtual);
 		return true;
 	}
+	PlGrupo g;
+	if (ehGrupo(canal, g)) {
+		ComOrigem com(origem);
+		pl_mix_grupo_muda_set(canal, mudo);
+		avisar("mudo", g.id.c_str(), g.nome.c_str(), 0.0f, mudo, origemAtual);
+		return true;
+	}
 	obs_source_t *fonte = acharFonte(canal);
 	if (!fonte) {
 		return false;
@@ -435,6 +464,10 @@ bool pl_central_alternar_mudo(const char *canal, const char *origem)
 {
 	if (ehMesa(canal)) {
 		return pl_central_mudo(canal, !pl_mix_mesa_muda(), origem);
+	}
+	PlGrupo g;
+	if (ehGrupo(canal, g)) {
+		return pl_central_mudo(canal, !g.muda, origem);
 	}
 	obs_source_t *fonte = acharFonte(canal);
 	if (!fonte) {
@@ -453,6 +486,14 @@ bool pl_central_ouvir(const char *canal, bool ouvir, const char *origem)
 		for (obs_source_t *f : pl_mix_lista_fisicos()) {
 			pl_central_ouvir(obs_source_get_uuid(f), ouvir, origem);
 			obs_source_release(f);
+		}
+		return true;
+	}
+	PlGrupo g;
+	if (ehGrupo(canal, g)) {
+		/* ouvir o grupo = ouvir os canais dele */
+		for (const std::string &c : g.canais) {
+			pl_central_ouvir(c.c_str(), ouvir, origem);
 		}
 		return true;
 	}
@@ -503,6 +544,10 @@ float pl_central_posicao(const char *canal)
 	if (ehMesa(canal)) {
 		return posicaoDeMul(pl_mix_mesa());
 	}
+	PlGrupo g;
+	if (ehGrupo(canal, g)) {
+		return posicaoDeMul(g.vol);
+	}
 	obs_source_t *fonte = acharFonte(canal);
 	if (!fonte) {
 		return -1.0f;
@@ -516,6 +561,10 @@ bool pl_central_esta_mudo(const char *canal)
 {
 	if (ehMesa(canal)) {
 		return pl_mix_mesa_muda();
+	}
+	PlGrupo g;
+	if (ehGrupo(canal, g)) {
+		return g.muda;
 	}
 	obs_source_t *fonte = acharFonte(canal);
 	bool mudo = fonte && obs_source_muted(fonte);

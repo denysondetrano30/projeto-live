@@ -30,6 +30,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <map>
+#include <mutex>
 #include <string>
 
 namespace {
@@ -51,6 +53,10 @@ bool carregado = false;
 float mesa = 1.0f;
 bool mesaMuda = false;
 QTimer *relogioMesa = nullptr;
+/* 05/12, pedido 07 etapa 2: os grupos (a central pode chamar de outra thread: com trava) */
+std::mutex gruposMutex;
+std::vector<PlGrupo> grupos;
+int grupoSeq = 0;
 
 std::atomic<float> picoTransmissao{-60.0f};
 std::atomic<float> picoFone{-60.0f};
@@ -83,6 +89,32 @@ void salvar()
 	obs_data_set_string(d, "windows_id", windowsId.c_str());
 	obs_data_set_double(d, "mesa", mesa);
 	obs_data_set_bool(d, "mesa_muda", mesaMuda);
+	{
+		std::lock_guard<std::mutex> lock(gruposMutex);
+		obs_data_set_int(d, "grupo_seq", grupoSeq);
+		obs_data_array_t *arr = obs_data_array_create();
+		for (const PlGrupo &g : grupos) {
+			obs_data_t *item = obs_data_create();
+			obs_data_set_string(item, "id", g.id.c_str());
+			obs_data_set_string(item, "nome", g.nome.c_str());
+			obs_data_set_double(item, "vol", g.vol);
+			obs_data_set_bool(item, "muda", g.muda);
+			obs_data_set_bool(item, "recolhido", g.recolhido);
+			obs_data_array_t *cs = obs_data_array_create();
+			for (const std::string &c : g.canais) {
+				obs_data_t *ci = obs_data_create();
+				obs_data_set_string(ci, "uuid", c.c_str());
+				obs_data_array_push_back(cs, ci);
+				obs_data_release(ci);
+			}
+			obs_data_set_array(item, "canais", cs);
+			obs_data_array_release(cs);
+			obs_data_array_push_back(arr, item);
+			obs_data_release(item);
+		}
+		obs_data_set_array(d, "grupos", arr);
+		obs_data_array_release(arr);
+	}
 	obs_data_save_json_safe(d, caminho().c_str(), "tmp", "bak");
 	obs_data_release(d);
 }
@@ -222,21 +254,36 @@ void aplicarTudo()
 	}
 }
 
-/* 05/12: o master Mesa multiplica cada som físico (bus_volume, nosso no libobs); o resto fica em 1 */
+/* 05/12: o master Mesa multiplica cada som físico (bus_volume, nosso no libobs); o resto fica em 1.
+ * Etapa 2: quem está num grupo leva também o fader (e o mudo) do grupo. */
 void aplicarMesa()
 {
 	struct Estado {
 		float mul;
 		std::vector<obs_source_t *> globais;
+		std::map<std::string, float> doGrupo;
+		float de(obs_source_t *f) const
+		{
+			auto it = doGrupo.find(obs_source_get_uuid(f));
+			return it == doGrupo.end() ? mul : mul * it->second;
+		}
 	} estado;
 	estado.mul = mesaMuda ? 0.0f : mesa;
+	{
+		std::lock_guard<std::mutex> lock(gruposMutex);
+		for (const PlGrupo &g : grupos) {
+			for (const std::string &c : g.canais) {
+				estado.doGrupo[c] = g.muda ? 0.0f : g.vol;
+			}
+		}
+	}
 	for (int ch = 1; ch <= PL_SOM_ULTIMO_CANAL; ch++) {
 		if (!pl_som_canal_global(ch)) {
 			continue;
 		}
 		obs_source_t *f = obs_get_output_source(ch);
 		if (f) {
-			obs_source_set_bus_volume(f, pl_mix_eh_fisico(f, true) ? estado.mul : 1.0f);
+			obs_source_set_bus_volume(f, pl_mix_eh_fisico(f, true) ? estado.de(f) : 1.0f);
 			estado.globais.push_back(f);
 		}
 	}
@@ -246,7 +293,7 @@ void aplicarMesa()
 			auto *e = static_cast<Estado *>(data);
 			if ((obs_source_get_output_flags(f) & OBS_SOURCE_AUDIO) &&
 			    std::find(e->globais.begin(), e->globais.end(), f) == e->globais.end()) {
-				obs_source_set_bus_volume(f, pl_mix_eh_fisico(f, false) ? e->mul : 1.0f);
+				obs_source_set_bus_volume(f, pl_mix_eh_fisico(f, false) ? e->de(f) : 1.0f);
 			}
 			return true;
 		},
@@ -273,6 +320,35 @@ void carregar()
 		obs_data_set_default_double(d, "mesa", 1.0);
 		mesa = (float)obs_data_get_double(d, "mesa");
 		mesaMuda = obs_data_get_bool(d, "mesa_muda");
+		{
+			std::lock_guard<std::mutex> lock(gruposMutex);
+			grupoSeq = (int)obs_data_get_int(d, "grupo_seq");
+			grupos.clear();
+			obs_data_array_t *arr = obs_data_get_array(d, "grupos");
+			for (size_t i = 0; arr && i < obs_data_array_count(arr); i++) {
+				obs_data_t *item = obs_data_array_item(arr, i);
+				PlGrupo g;
+				g.id = obs_data_get_string(item, "id");
+				g.nome = obs_data_get_string(item, "nome");
+				obs_data_set_default_double(item, "vol", 1.0);
+				obs_data_set_default_bool(item, "recolhido", true);
+				g.vol = (float)obs_data_get_double(item, "vol");
+				g.muda = obs_data_get_bool(item, "muda");
+				g.recolhido = obs_data_get_bool(item, "recolhido");
+				obs_data_array_t *cs = obs_data_get_array(item, "canais");
+				for (size_t j = 0; cs && j < obs_data_array_count(cs); j++) {
+					obs_data_t *ci = obs_data_array_item(cs, j);
+					g.canais.push_back(obs_data_get_string(ci, "uuid"));
+					obs_data_release(ci);
+				}
+				obs_data_array_release(cs);
+				obs_data_release(item);
+				if (!g.id.empty()) {
+					grupos.push_back(g);
+				}
+			}
+			obs_data_array_release(arr);
+		}
 		obs_data_release(d);
 	}
 	/* depois das placas (somun-som) e do asio-output-ui, que também abrem no fim do carregamento */
@@ -465,6 +541,176 @@ void pl_mix_mesa_muda_set(bool muda)
 {
 	mesaMuda = muda;
 	aplicarMesa();
+	salvar();
+}
+
+/* ---- 05/12, pedido 07 etapa 2: grupos ---- */
+
+namespace {
+PlGrupo *grupoPorId(const char *id)
+{
+	for (PlGrupo &g : grupos) {
+		if (id && g.id == id) {
+			return &g;
+		}
+	}
+	return nullptr;
+}
+
+/* tira estes canais de todos os grupos (um canal fica em um grupo só) */
+void tirarDeTodos(const std::vector<std::string> &canais)
+{
+	for (PlGrupo &g : grupos) {
+		g.canais.erase(std::remove_if(g.canais.begin(), g.canais.end(),
+					      [&](const std::string &c) {
+						      return std::find(canais.begin(), canais.end(), c) != canais.end();
+					      }),
+			       g.canais.end());
+	}
+}
+
+void mudouGrupos()
+{
+	aplicarMesa();
+	salvar();
+}
+} // namespace
+
+bool pl_mix_eh_grupo(const char *id)
+{
+	return id && strncmp(id, PL_GRUPO_PREFIXO, strlen(PL_GRUPO_PREFIXO)) == 0;
+}
+
+std::vector<PlGrupo> pl_mix_grupos(void)
+{
+	std::lock_guard<std::mutex> lock(gruposMutex);
+	return grupos;
+}
+
+bool pl_mix_grupo_achar(const char *id, PlGrupo &grupo)
+{
+	std::lock_guard<std::mutex> lock(gruposMutex);
+	PlGrupo *g = grupoPorId(id);
+	if (g) {
+		grupo = *g;
+	}
+	return g != nullptr;
+}
+
+std::string pl_mix_grupo_do_canal(const char *uuid)
+{
+	std::lock_guard<std::mutex> lock(gruposMutex);
+	for (const PlGrupo &g : grupos) {
+		if (uuid && std::find(g.canais.begin(), g.canais.end(), uuid) != g.canais.end()) {
+			return g.id;
+		}
+	}
+	return std::string();
+}
+
+std::string pl_mix_grupo_criar(const std::string &nome, const std::vector<std::string> &canais)
+{
+	std::string id;
+	{
+		std::lock_guard<std::mutex> lock(gruposMutex);
+		tirarDeTodos(canais);
+		PlGrupo g;
+		g.id = PL_GRUPO_PREFIXO + std::to_string(++grupoSeq);
+		g.nome = nome;
+		g.canais = canais;
+		grupos.push_back(g);
+		id = g.id;
+	}
+	mudouGrupos();
+	return id;
+}
+
+void pl_mix_grupo_canais_set(const char *id, const std::vector<std::string> &canais)
+{
+	{
+		std::lock_guard<std::mutex> lock(gruposMutex);
+		PlGrupo *g = grupoPorId(id);
+		if (!g) {
+			return;
+		}
+		tirarDeTodos(canais);
+		g->canais = canais;
+	}
+	mudouGrupos();
+}
+
+void pl_mix_grupo_tirar_canal(const char *uuid)
+{
+	if (!uuid) {
+		return;
+	}
+	{
+		std::lock_guard<std::mutex> lock(gruposMutex);
+		tirarDeTodos({uuid});
+	}
+	mudouGrupos();
+}
+
+void pl_mix_grupo_apagar(const char *id)
+{
+	{
+		std::lock_guard<std::mutex> lock(gruposMutex);
+		grupos.erase(std::remove_if(grupos.begin(), grupos.end(),
+					    [&](const PlGrupo &g) { return id && g.id == id; }),
+			     grupos.end());
+	}
+	mudouGrupos();
+}
+
+void pl_mix_grupo_renomear(const char *id, const std::string &nome)
+{
+	{
+		std::lock_guard<std::mutex> lock(gruposMutex);
+		PlGrupo *g = grupoPorId(id);
+		if (!g) {
+			return;
+		}
+		g->nome = nome;
+	}
+	salvar();
+}
+
+void pl_mix_grupo_vol_set(const char *id, float mul)
+{
+	{
+		std::lock_guard<std::mutex> lock(gruposMutex);
+		PlGrupo *g = grupoPorId(id);
+		if (!g) {
+			return;
+		}
+		g->vol = mul < 0.0f ? 0.0f : mul;
+	}
+	mudouGrupos();
+}
+
+void pl_mix_grupo_muda_set(const char *id, bool muda)
+{
+	{
+		std::lock_guard<std::mutex> lock(gruposMutex);
+		PlGrupo *g = grupoPorId(id);
+		if (!g) {
+			return;
+		}
+		g->muda = muda;
+	}
+	mudouGrupos();
+}
+
+void pl_mix_grupo_recolher(const char *id, bool recolhido)
+{
+	{
+		std::lock_guard<std::mutex> lock(gruposMutex);
+		PlGrupo *g = grupoPorId(id);
+		if (!g) {
+			return;
+		}
+		g->recolhido = recolhido;
+	}
 	salvar();
 }
 
