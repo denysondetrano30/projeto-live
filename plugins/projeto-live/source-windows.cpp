@@ -229,12 +229,14 @@ private:
 		});
 	}
 
-	/* Uma propriedade mudou: guarda, avisa a fonte e redesenha se ela pedir. */
+	/* Uma propriedade mudou: guarda, avisa a fonte e redesenha se ela pedir.
+	 * (05/12) Na mesma ordem do OBS: primeiro a fonte recebe a mudança, depois o "modified" olha o
+	 * estado dela. Ao contrário, o VST ainda não tinha carregado o plugin quando o "modified" perguntava,
+	 * e o botão "Abrir interface do plugin" ficava escondido. */
 	void changed(obs_property_t *p, obs_data_t *settings)
 	{
-		bool refresh = obs_property_modified(p, settings);
 		obs_source_update(source, settings);
-		if (refresh) {
+		if (obs_property_modified(p, settings)) {
 			queueRebuild(false);
 		}
 	}
