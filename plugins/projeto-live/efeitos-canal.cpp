@@ -23,8 +23,14 @@
 #include <QListWidget>
 #include <QMouseEvent>
 #include <QSizePolicy>
+#include <QDir>
+#include <QFile>
+#include <QFileDialog>
+#include <QFileInfo>
 #include <QMenu>
+#include <QMessageBox>
 #include <QPushButton>
+#include <QtEndian>
 #include <QTimer>
 #include <QVBoxLayout>
 
@@ -59,6 +65,30 @@ const std::vector<Efeito> &principais()
 }
 
 const char *const VST_ID = "vst_filter";
+
+/* (05/12) Pasta onde o "Instalar um VST…" guarda os plugins (o obs-vst também procura nela). */
+QString pastaVst()
+{
+	return QDir::fromNativeSeparators(qEnvironmentVariable("APPDATA")) + "/somun/VST/";
+}
+
+/* 32 = .dll de 32 bits (não abre no live, que é 64 bits); 64 = ok; 0 = não é um .dll do Windows. */
+int bitsDaDll(const QString &arquivo)
+{
+	QFile f(arquivo);
+	if (!f.open(QFile::ReadOnly)) {
+		return 0;
+	}
+	QByteArray h = f.read(4096);
+	if (h.size() < 64 || h[0] != 'M' || h[1] != 'Z') {
+		return 0;
+	}
+	quint32 pe = qFromLittleEndian<quint32>(h.constData() + 60);
+	if ((qint64)pe + 6 > h.size() || memcmp(h.constData() + pe, "PE\0\0", 4) != 0) {
+		return 0;
+	}
+	return qFromLittleEndian<quint16>(h.constData() + pe + 4) == 0x014c ? 32 : 64;
+}
 
 class EfeitosCanal : public QWidget {
 public:
@@ -332,6 +362,8 @@ private:
 		if (obs_get_source_output_flags(VST_ID)) {
 			connect(menu.addAction(msg("Som.Fx.Vst")), &QAction::triggered, this,
 				[this]() { porEfeito(VST_ID, msg("Som.Fx.VstName"), true); });
+			connect(menu.addAction(msg("Som.Fx.VstInstall")), &QAction::triggered, this,
+				[this]() { instalarVst(); });
 		}
 		/* o resto dos efeitos de som do programa, para nada ficar de fora */
 		QMenu *outros = menu.addMenu(msg("Som.Fx.Others"));
@@ -352,7 +384,44 @@ private:
 	}
 
 	/* põe o efeito no fim da corrente; o VST já abre o ajuste (é preciso escolher qual plugin) */
-	void porEfeito(const QString &id, const QString &texto, bool abrirAjuste)
+	/* (05/12, pedido dela) "Instalar um VST…": escolhe o .dll, o live copia para a pasta dele (sem
+	 * administrador) e já põe o efeito neste canal com o plugin escolhido. 32 bits é recusado com aviso. */
+	void instalarVst()
+	{
+		QString arquivo = QFileDialog::getOpenFileName(this, msg("Som.Fx.VstInstallTitle"), QString(),
+							       msg("Som.Fx.VstInstallFilter"));
+		if (arquivo.isEmpty()) {
+			return;
+		}
+		int bits = bitsDaDll(arquivo);
+		if (bits != 64) {
+			QMessageBox::warning(this, msg("Som.Fx.VstInstallTitle"),
+					     msg(bits == 32 ? "Som.Fx.Vst32" : "Som.Fx.VstNotDll"));
+			return;
+		}
+		QString pasta = pastaVst();
+		QDir().mkpath(pasta);
+		QFileInfo origem(arquivo);
+		QString destino = pasta + origem.fileName();
+		QString jaLa = QFileInfo(destino).absoluteFilePath();
+		if (origem.absoluteFilePath().compare(jaLa, Qt::CaseInsensitive) != 0) {
+			/* já instalado: troca pelo novo; se estiver em uso (aberto em outro canal), fica o que já está lá */
+			if (QFile::exists(destino)) {
+				QFile::remove(destino);
+			}
+			if (!QFile::exists(destino) && !QFile::copy(arquivo, destino)) {
+				QMessageBox::warning(this, msg("Som.Fx.VstInstallTitle"), msg("Som.Fx.VstCopyFailed"));
+				return;
+			}
+		}
+		blog(LOG_INFO, "[projeto-live] VST instalado: %s", destino.toUtf8().constData());
+		obs_data_t *ajustes = obs_data_create();
+		obs_data_set_string(ajustes, "plugin_path", destino.toUtf8().constData());
+		porEfeito(VST_ID, origem.completeBaseName(), true, ajustes);
+		obs_data_release(ajustes);
+	}
+
+	void porEfeito(const QString &id, const QString &texto, bool abrirAjuste, obs_data_t *ajustes = nullptr)
 	{
 		obs_source_t *canal = obs_weak_source_get_source(fonte);
 		if (!canal) {
@@ -368,7 +437,7 @@ private:
 			nome = QString("%1 %2").arg(texto).arg(n);
 		}
 		obs_source_t *filtro =
-			obs_source_create(id.toUtf8().constData(), nome.toUtf8().constData(), nullptr, nullptr);
+			obs_source_create(id.toUtf8().constData(), nome.toUtf8().constData(), ajustes, nullptr);
 		if (filtro) {
 			obs_source_filter_add(canal, filtro);
 			guardar();

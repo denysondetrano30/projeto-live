@@ -18,10 +18,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 #include "headers/VSTPlugin.h"
 #include <QCryptographicHash>
+#include <QtEndian>
+#include <cstring>
 
 #define OPEN_VST_SETTINGS "open_vst_settings"
 #define CLOSE_VST_SETTINGS "close_vst_settings"
 #define OPEN_WHEN_ACTIVE_VST_SETTINGS "open_when_active_vst_settings"
+#define SOMUN_VST_WARNING "somun_vst_aviso"
 
 #define PLUG_IN_NAME obs_module_text("VstPlugin")
 #define OPEN_VST_TEXT obs_module_text("OpenPluginInterface")
@@ -68,6 +71,34 @@ static bool close_editor_button_clicked(obs_properties_t *props, obs_property_t 
 
 	return true;
 }
+
+#ifdef _WIN32
+/* somun (05/12): pasta onde o live instala VST por dentro ("+ efeito > Instalar um VST...").
+ * Fica na pasta da pessoa: nao precisa de administrador. */
+static QString somun_vst_dir()
+{
+	return QDir::fromNativeSeparators(qEnvironmentVariable("APPDATA")) + "/somun/VST/";
+}
+
+/* 32 = dll de 32 bits (nao abre num programa de 64 bits); 64 = ok; 0 = nao deu para ler. */
+static int somun_dll_bits(const QString &path)
+{
+	QFile f(path);
+	if (!f.open(QFile::ReadOnly)) {
+		return 0;
+	}
+	QByteArray h = f.read(4096);
+	if (h.size() < 64 || h[0] != 'M' || h[1] != 'Z') {
+		return 0;
+	}
+	quint32 pe = qFromLittleEndian<quint32>(h.constData() + 60);
+	if ((qint64)pe + 6 > h.size() || memcmp(h.constData() + pe, "PE\0\0", 4) != 0) {
+		return 0;
+	}
+	quint16 machine = qFromLittleEndian<quint16>(h.constData() + pe + 4);
+	return machine == 0x014c ? 32 : 64;
+}
+#endif
 
 std::string getFileMD5(const char *file)
 {
@@ -190,6 +221,7 @@ static void fill_out_plugins(obs_property_t *list)
 			 << qEnvironmentVariable("ProgramFiles(x86)") + "/VSTPlugins/";
 	}
 #endif
+	dir_list << somun_vst_dir();
 #elif __linux__
 	// If the user has set the VST_PATH environmental
 	// variable, then use it. Else default to a list
@@ -245,6 +277,9 @@ static void fill_out_plugins(obs_property_t *list)
 			name.remove(".vst", Qt::CaseInsensitive);
 #elif WIN32
 			name.remove(".dll", Qt::CaseInsensitive);
+			if (somun_dll_bits(path) == 32) {
+				name.append(QString::fromUtf8(obs_module_text("Vst32BitsTag")));
+			}
 #elif __linux__
 			name.remove(".so", Qt::CaseInsensitive);
 			name.remove(".o", Qt::CaseInsensitive);
@@ -267,10 +302,29 @@ static void fill_out_plugins(obs_property_t *list)
 	}
 }
 
+/* somun (05/12): plugin escolhido que nao abriu -> aviso vermelho dizendo por que. */
+static void somun_vst_warning(obs_properties_t *props, VSTPlugin *vstPlugin, obs_data_t *settings)
+{
+	obs_property_t *warning = obs_properties_get(props, SOMUN_VST_WARNING);
+	if (!warning) {
+		return;
+	}
+	const char *path = settings ? obs_data_get_string(settings, "plugin_path") : "";
+	bool failed = path && *path && vstPlugin && !vstPlugin->vstLoaded();
+	if (failed) {
+		bool bits32 = false;
+#ifdef _WIN32
+		bits32 = somun_dll_bits(QString::fromUtf8(path)) == 32;
+#endif
+		obs_property_set_description(warning, obs_module_text(bits32 ? "Vst32BitsWarning" : "VstLoadFailed"));
+	}
+	obs_property_set_visible(warning, failed);
+}
+
 static bool vst_changed(void *data, obs_properties_t *props, obs_property_t *list, obs_data_t *settings)
 {
-	UNUSED_PARAMETER(settings);
 	UNUSED_PARAMETER(list);
+	somun_vst_warning(props, (VSTPlugin *)data, settings);
 
 	bool open_settings_vis = true;
 	bool close_settings_vis = false;
@@ -321,6 +375,10 @@ static obs_properties_t *vst_properties(void *data)
 
 	obs_property_set_visible(obs_properties_get(props, OPEN_VST_SETTINGS), open_settings_vis);
 	obs_property_set_visible(obs_properties_get(props, CLOSE_VST_SETTINGS), close_settings_vis);
+
+	obs_property_t *warning = obs_properties_add_text(props, SOMUN_VST_WARNING, "", OBS_TEXT_INFO);
+	obs_property_text_set_info_type(warning, OBS_TEXT_INFO_ERROR);
+	obs_property_set_visible(warning, false);
 
 	obs_properties_add_bool(props, OPEN_WHEN_ACTIVE_VST_SETTINGS, OPEN_WHEN_ACTIVE_VST_TEXT);
 
