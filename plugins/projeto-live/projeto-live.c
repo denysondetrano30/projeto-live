@@ -37,6 +37,7 @@
 #include "somun-central.h"
 #include "somun-som.h"
 #include "somun-mixes.h"
+#include "som-midia.h"
 
 OBS_DECLARE_MODULE()
 OBS_MODULE_USE_DEFAULT_LOCALE("projeto-live", "en-US")
@@ -88,12 +89,14 @@ bool obs_module_load(void)
 	pl_central_load();
 	pl_som_load();
 	pl_mix_load();
+	pl_som_midia_load();
 	return true;
 }
 
 void obs_module_unload(void)
 {
 	pl_central_unload();
+	pl_som_midia_unload();
 	pl_mix_unload();
 	pl_som_unload();
 	pl_updater_unload();

@@ -864,6 +864,12 @@ public:
 		if (upright && obs_source_get_monitoring_enabled(target)) {
 			value += QString::fromUtf8(" · ") + QString::fromUtf8(obs_module_text("Audio.ListenShort"));
 		}
+		/* 06/12 (decisão dela: mídia só soa no ar): o que está só na prévia não vai para a live nem
+		 * para o fone (o OBS só toca fontes ativas); o painel mostra isso em vez de um medidor mexendo. */
+		bool soPrevia = !isGlobal && !obs_source_active(target);
+		if (soPrevia) {
+			value = QString::fromUtf8(obs_module_text("Audio.OnlyPreview"));
+		}
 		if (volume->text() != value) {
 			volume->setText(value);
 		}
@@ -892,13 +898,13 @@ public:
 				name->setText(atual);
 			}
 		}
-		if (upright && shownMuted != (int)muted) {
-			shownMuted = (int)muted;
-			name->setStyleSheet(QString("color: %1;").arg(muted ? SOMUN_GRAY : SOMUN_TEXT));
+		if (upright && shownMuted != (int)(muted || soPrevia)) {
+			shownMuted = (int)(muted || soPrevia);
+			name->setStyleSheet(QString("color: %1;").arg(shownMuted ? SOMUN_GRAY : SOMUN_TEXT));
 		}
 		obs_source_release(target);
 
-		meter->setPeak(peakDb.load());
+		meter->setPeak(soPrevia ? -60.0f : peakDb.load());
 
 		if (isGlobal) {
 			obs_source_t *scene = obs_frontend_get_current_scene();

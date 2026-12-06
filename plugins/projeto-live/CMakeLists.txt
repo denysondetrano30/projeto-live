@@ -40,6 +40,8 @@ target_sources(
     somun-mixes.h
     somun-som.cpp
     somun-som.h
+    som-midia.cpp
+    som-midia.h
     intercom-audio.c
     intercom-audio.h
     intercom-stream.h
