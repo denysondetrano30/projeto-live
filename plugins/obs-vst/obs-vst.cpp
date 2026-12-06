@@ -198,6 +198,8 @@ static void fill_out_plugins(obs_property_t *list)
 	dir_list << "/Library/Audio/Plug-Ins/VST/"
 		 << "~/Library/Audio/Plug-ins/VST/";
 #elif WIN32
+	/* somun (06/12): a biblioteca do live vem primeiro; o mesmo plugin em outra pasta nao repete. */
+	dir_list << somun_vst_dir();
 #ifndef _WIN64
 	HANDLE hProcess = GetCurrentProcess();
 
@@ -221,7 +223,6 @@ static void fill_out_plugins(obs_property_t *list)
 			 << qEnvironmentVariable("ProgramFiles(x86)") + "/VSTPlugins/";
 	}
 #endif
-	dir_list << somun_vst_dir();
 #elif __linux__
 	// If the user has set the VST_PATH environmental
 	// variable, then use it. Else default to a list
@@ -263,6 +264,7 @@ static void fill_out_plugins(obs_property_t *list)
 #endif
 
 	QStringList vst_list;
+	QStringList seen_names;
 
 	// Read all plugins into a list...
 	for (int a = 0; a < dir_list.size(); ++a) {
@@ -285,6 +287,10 @@ static void fill_out_plugins(obs_property_t *list)
 			name.remove(".o", Qt::CaseInsensitive);
 #endif
 
+			if (seen_names.contains(name, Qt::CaseInsensitive)) {
+				continue;
+			}
+			seen_names << name;
 			name.append("=").append(path);
 			vst_list << name;
 		}

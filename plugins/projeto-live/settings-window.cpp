@@ -20,6 +20,7 @@
  */
 
 #include "settings-window.h"
+#include "biblioteca.h"
 #include "audio-wizard.h"
 #include "multistream.h"
 #include "studio-window.h"
@@ -34,6 +35,7 @@
 #include <QApplication>
 #include <QButtonGroup>
 #include <QCheckBox>
+#include <QColor>
 #include <QComboBox>
 #include <QCoreApplication>
 #include <QDialog>
@@ -45,6 +47,7 @@
 #include <QLabel>
 #include <QListWidget>
 #include <QMainWindow>
+#include <QMenu>
 #include <QMessageBox>
 #include <QPointer>
 #include <QPushButton>
@@ -703,6 +706,8 @@ public:
 		/* 04/12: "Som do computador" saiu (decisão dela de 02/12): tudo dele está na janela Som */
 		addPage(msg("Settings.Keys"), buildKeys());
 		addPage(msg("Settings.General"), buildGeneral());
+		/* 06/12 (pedido dela): os arquivos de fora — VST para o som e LUT para a cor */
+		addPage(msg("Bib.Title"), buildPlugins());
 		connect(parts, &QListWidget::currentRowChanged, pages, &QStackedWidget::setCurrentIndex);
 		parts->setCurrentRow(0);
 
@@ -1341,6 +1346,89 @@ private:
 	}
 
 	/* ---------- Teclas ---------- */
+
+	/* Plugins (06/12): duas listas, Som (VST) e Cor (LUT). "+ adicionar" copia para a biblioteca; botão
+	 * direito › Tirar (só o que foi adicionado pelo live). Vale na hora, sem esperar o Salvar. VST de
+	 * outra pasta do computador fica em cinza; .dll de 32 bits em vermelho. */
+	QWidget *buildPlugins()
+	{
+		QVBoxLayout *layout;
+		QWidget *page = newPage(layout);
+		addLibrary(layout, page, PL_BIB_VST, "Bib.VstTitle", "Bib.VstHint", "Bib.AddVstButton");
+		layout->addSpacing(14);
+		addLibrary(layout, page, PL_BIB_LUT, "Bib.LutTitle", "Bib.LutHint", "Bib.AddLutButton");
+		layout->addStretch(1);
+		return page;
+	}
+
+	void addLibrary(QVBoxLayout *layout, QWidget *page, PlBibTipo tipo, const char *title, const char *hint,
+			const char *addText)
+	{
+		layout->addWidget(sectionTitle(msg(title), page));
+		layout->addWidget(hintLabel(msg(hint), page));
+		auto *list = new QListWidget(page);
+		list->setMinimumHeight(150);
+		list->setFocusPolicy(Qt::NoFocus);
+		list->setSelectionMode(QAbstractItemView::NoSelection);
+		list->setContextMenuPolicy(Qt::CustomContextMenu);
+		list->setStyleSheet(QStringLiteral(
+			"QListWidget { background: #1C1C1C; border: 1px solid #2A2A2A; border-radius: 6px; padding: 4px; }"
+			"QListWidget::item { padding: 6px 8px; border-radius: 4px; }"
+			"QListWidget::item:hover { background: #232323; }"));
+		layout->addWidget(list);
+
+		auto items = std::make_shared<std::vector<PlBibItem>>();
+		auto fill = [list, items, tipo]() {
+			list->clear();
+			*items = pl_bib_lista(tipo);
+			for (const PlBibItem &item : *items) {
+				QString text = item.nome;
+				if (item.bits32) {
+					text += QStringLiteral("  ·  ") + msg("Bib.Bits32");
+				} else if (!item.nosso) {
+					text += QStringLiteral("  ·  ") + msg("Bib.OtherFolder");
+				}
+				auto *row = new QListWidgetItem(text, list);
+				row->setToolTip(QDir::toNativeSeparators(item.caminho));
+				row->setForeground(QColor(item.bits32  ? "#E5483B"
+							  : item.nosso ? "#F2F2F2"
+								       : "#8C8C8C"));
+			}
+			if (items->empty()) {
+				auto *row = new QListWidgetItem(msg("Bib.Empty"), list);
+				row->setForeground(QColor("#8C8C8C"));
+				row->setFlags(Qt::NoItemFlags);
+			}
+		};
+		fill();
+
+		connect(list, &QListWidget::customContextMenuRequested, list,
+			[this, list, items, tipo, fill](QPoint at) {
+				int row = list->row(list->itemAt(at));
+				if (row < 0 || row >= (int)items->size()) {
+					return;
+				}
+				PlBibItem item = (*items)[row];
+				QMenu menu(list);
+				QAction *remove = menu.addAction(msg(item.nosso ? "Bib.Remove" : "Bib.RemoveOther"));
+				remove->setEnabled(item.nosso);
+				if (menu.exec(list->viewport()->mapToGlobal(at)) == remove &&
+				    pl_bib_tirar(tipo, item, this)) {
+					fill();
+				}
+			});
+
+		auto *add = new QPushButton(msg(addText), page);
+		connect(add, &QPushButton::clicked, page, [this, tipo, fill]() {
+			if (!pl_bib_adicionar(tipo, this).isEmpty()) {
+				fill();
+			}
+		});
+		auto *row = new QHBoxLayout();
+		row->addWidget(add);
+		row->addStretch(1);
+		layout->addLayout(row);
+	}
 
 	QWidget *buildKeys()
 	{

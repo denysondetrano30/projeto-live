@@ -18,6 +18,7 @@
  */
 
 #include "color-mode.h"
+#include "biblioteca.h"
 
 #include <obs-frontend-api.h>
 #include <obs-module.h>
@@ -40,6 +41,7 @@
 #include <QHBoxLayout>
 #include <QHideEvent>
 #include <QLabel>
+#include <QMenu>
 #include <QMetaObject>
 #include <QMouseEvent>
 #include <QPaintEvent>
@@ -964,15 +966,37 @@ protected:
 	}
 
 private:
+	/* (06/12) O Look sai da biblioteca (Configurações › Plugins › Cor): um menu com os LUTs dela e
+	 * "Adicionar um LUT…", que copia o arquivo para a biblioteca e já usa. */
 	void chooseLook()
 	{
-		QString file = QFileDialog::getOpenFileName(this, msg("Artes.ChooseLook"), pl_look_file(),
-							    msg("Artes.LookFilter"));
-		if (!file.isEmpty()) {
-			pl_look_set_file(file);
-			pl_look_set_on(true);
-			refresh();
+		QMenu menu(this);
+		QString current = QFileInfo(pl_look_file()).absoluteFilePath();
+		for (const PlBibItem &item : pl_bib_lista(PL_BIB_LUT)) {
+			QAction *action = menu.addAction(item.nome);
+			action->setCheckable(true);
+			action->setChecked(!pl_look_file().isEmpty() &&
+					   item.caminho.compare(current, Qt::CaseInsensitive) == 0);
+			QString file = item.caminho;
+			connect(action, &QAction::triggered, this, [this, file]() { useLook(file); });
 		}
+		if (!menu.isEmpty()) {
+			menu.addSeparator();
+		}
+		connect(menu.addAction(msg("Bib.AddLut")), &QAction::triggered, this, [this]() {
+			QString file = pl_bib_adicionar(PL_BIB_LUT, this);
+			if (!file.isEmpty()) {
+				useLook(file);
+			}
+		});
+		menu.exec(lookButton->mapToGlobal(QPoint(0, lookButton->height())));
+	}
+
+	void useLook(const QString &file)
+	{
+		pl_look_set_file(file);
+		pl_look_set_on(true);
+		refresh();
 	}
 
 	void refreshLook()

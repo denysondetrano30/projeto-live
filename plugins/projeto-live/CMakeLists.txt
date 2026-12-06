@@ -20,6 +20,8 @@ target_sources(
     control-server.h
     audio-dock.cpp
     audio-dock.h
+    biblioteca.cpp
+    biblioteca.h
     camera-dock.cpp
     camera-dock.h
     color-mode.cpp
