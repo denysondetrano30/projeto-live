@@ -46,7 +46,7 @@ BrandingText "${PRODUCT} ${VERSION}"
 
 !define MUI_ABORTWARNING
 !define MUI_WELCOMEPAGE_TITLE "Instalar o ${PRODUCT}"
-!define MUI_WELCOMEPAGE_TEXT "Este instalador coloca no computador:$\r$\n$\r$\n  • o OBS do Projeto Live (transmissão, câmeras de celular, tela vertical)$\r$\n  • o app de projeção (letras, Bíblia, vídeos no telão)$\r$\n$\r$\nTambém libera os dois na rede do Windows e cria os atalhos.$\r$\n$\r$\nFeche o OBS e o app de projeção antes de continuar."
+!define MUI_WELCOMEPAGE_TEXT "Este instalador coloca no computador:$\r$\n$\r$\n  • o OBS do Projeto Live (transmissão, câmeras de celular, tela vertical)$\r$\n  • o somun tela (letras, Bíblia, vídeos no telão)$\r$\n$\r$\nTambém libera os dois na rede do Windows e cria os atalhos.$\r$\n$\r$\nFeche o OBS e o somun tela antes de continuar."
 !define MUI_FINISHPAGE_RUN "${OBS_EXE}"
 !define MUI_FINISHPAGE_RUN_TEXT "Abrir o OBS do Projeto Live"
 
@@ -128,8 +128,11 @@ Section "Projeto Live" SecMain
 	CreateShortcut "$SMPROGRAMS\${PRODUCT}\Projeto Live (OBS).lnk" "${OBS_EXE}"
 	CreateShortcut "$DESKTOP\Projeto Live (OBS).lnk" "${OBS_EXE}"
 	SetOutPath "$INSTDIR\Projecao"
-	CreateShortcut "$SMPROGRAMS\${PRODUCT}\Projeto Live (Projeção).lnk" "${PROJECTION_EXE}"
-	CreateShortcut "$DESKTOP\Projeto Live (Projeção).lnk" "${PROJECTION_EXE}"
+	; somun (08/12): o atalho da projeção se chama "somun tela" (sai o antigo "Projeto Live (Projeção)")
+	Delete "$SMPROGRAMS\${PRODUCT}\Projeto Live (Projeção).lnk"
+	Delete "$DESKTOP\Projeto Live (Projeção).lnk"
+	CreateShortcut "$SMPROGRAMS\${PRODUCT}\somun tela.lnk" "${PROJECTION_EXE}"
+	CreateShortcut "$DESKTOP\somun tela.lnk" "${PROJECTION_EXE}"
 	CreateShortcut "$SMPROGRAMS\${PRODUCT}\Desinstalar o Projeto Live.lnk" "$INSTDIR\Desinstalar.exe"
 
 	!insertmacro FirewallRule "Projeto Live (OBS)" "${OBS_EXE}"
@@ -171,6 +174,7 @@ Section "Uninstall"
 
 	Delete "$DESKTOP\Projeto Live (OBS).lnk"
 	Delete "$DESKTOP\Projeto Live (Projeção).lnk"
+	Delete "$DESKTOP\somun tela.lnk"
 	RMDir /r "$SMPROGRAMS\${PRODUCT}"
 	RMDir /r "$INSTDIR\OBS"
 	RMDir /r "$INSTDIR\Projecao"
