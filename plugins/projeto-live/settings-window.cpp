@@ -192,6 +192,8 @@ QLabel *hintLabel(const QString &text, QWidget *parent)
 	auto *label = new QLabel(text, parent);
 	label->setWordWrap(true);
 	label->setStyleSheet(QStringLiteral("color: #8C8C8C;"));
+	/* 09/12 (varredura de textos): sem frase de ajuda, o rótulo some e não deixa espaço */
+	label->setVisible(!text.isEmpty());
 	return label;
 }
 
