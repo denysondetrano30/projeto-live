@@ -25,6 +25,8 @@
 #include "multistream.h"
 #include "studio-window.h"
 #include "vertical-record.h"
+#include "mesa-teste.h"
+#include "somun-style.h"
 
 #include <obs-frontend-api.h>
 #include <obs-module.h>
@@ -56,6 +58,7 @@
 #include <QDoubleSpinBox>
 #include <QLineEdit>
 #include <QStringList>
+#include <QTimer>
 #include <QSpinBox>
 #include <QStandardPaths>
 #include <QToolButton>
@@ -710,6 +713,8 @@ public:
 		addPage(msg("Settings.General"), buildGeneral());
 		/* 06/12 (pedido dela): os arquivos de fora — VST para o som e LUT para a cor */
 		addPage(msg("Bib.Title"), buildPlugins());
+		/* 09/12 (ela): o que era o "Avançado" (menus do OBS) mora aqui */
+		addPage(msg("Sys.Title"), buildSystem());
 		connect(parts, &QListWidget::currentRowChanged, pages, &QStackedWidget::setCurrentIndex);
 		parts->setCurrentRow(0);
 
@@ -1352,6 +1357,125 @@ private:
 	/* Plugins (06/12): duas listas, Som (VST) e Cor (LUT). "+ adicionar" copia para a biblioteca; botão
 	 * direito › Tirar (só o que foi adicionado pelo live). Vale na hora, sem esperar o Salvar. VST de
 	 * outra pasta do computador fica em cinza; .dll de 32 bits em vermelho. */
+	/* 09/12: Configurações › Sistema — perfil, coleção de cenas, gravações, pastas, registros e programa.
+	 * Os botões chamam as mesmas ações do OBS (não são cópias). */
+	static void acaoDoObs(const char *nome)
+	{
+		auto *main = static_cast<QWidget *>(obs_frontend_get_main_window());
+		QAction *a = main ? main->findChild<QAction *>(nome) : nullptr;
+		if (a) {
+			QMetaObject::invokeMethod(a, "trigger", Qt::QueuedConnection);
+		} else {
+			blog(LOG_WARNING, "[projeto-live] Sistema: ação %s não encontrada", nome);
+		}
+	}
+
+	QComboBox *perfis = nullptr;
+	QComboBox *colecoes = nullptr;
+
+	void encherListas()
+	{
+		auto encher = [](QComboBox *box, char **lista, char *atual) {
+			QSignalBlocker block(box);
+			box->clear();
+			for (char **n = lista; n && *n; n++) {
+				box->addItem(QString::fromUtf8(*n));
+			}
+			box->setCurrentText(QString::fromUtf8(atual ? atual : ""));
+			bfree(lista);
+			bfree(atual);
+		};
+		encher(perfis, obs_frontend_get_profiles(), obs_frontend_get_current_profile());
+		encher(colecoes, obs_frontend_get_scene_collections(), obs_frontend_get_current_scene_collection());
+	}
+
+	QWidget *buildSystem()
+	{
+		QVBoxLayout *layout;
+		QWidget *page = newPage(layout);
+		const QString estiloBotao = QStringLiteral(
+			"QPushButton { background: #232323; border: 1px solid #3A3A3A; border-radius: 6px; padding: 5px 12px; }"
+			"QPushButton:hover { background: #2C2C2C; }");
+		auto linha = [&](const char *titulo, QComboBox **combo,
+				 std::vector<std::pair<const char *, std::function<void()>>> botoes) {
+			layout->addWidget(sectionTitle(msg(titulo), page));
+			auto *row = new QHBoxLayout();
+			row->setSpacing(6);
+			if (combo) {
+				*combo = new QComboBox(page);
+				(*combo)->setMinimumWidth(200);
+				row->addWidget(*combo);
+			}
+			for (auto &b : botoes) {
+				auto *btn = new QPushButton(msg(b.first), page);
+				btn->setStyleSheet(estiloBotao);
+				btn->setAutoDefault(false);
+				auto fn = b.second;
+				connect(btn, &QPushButton::clicked, this, [this, fn]() {
+					fn();
+					/* a ação do OBS abre a janela dela; a lista se acerta depois */
+					QTimer::singleShot(800, this, [this]() { encherListas(); });
+				});
+				row->addWidget(btn);
+			}
+			row->addStretch(1);
+			layout->addLayout(row);
+			layout->addSpacing(8);
+		};
+		auto obs = [](const char *nome) {
+			return [nome]() {
+				acaoDoObs(nome);
+			};
+		};
+
+		linha("Sys.Profile", &perfis,
+		      {{"Sys.New", obs("actionNewProfile")},
+		       {"Sys.Duplicate", obs("actionDupProfile")},
+		       {"Sys.Rename", obs("actionRenameProfile")},
+		       {"Sys.Remove", obs("actionRemoveProfile")},
+		       {"Sys.Import", obs("actionImportProfile")},
+		       {"Sys.Export", obs("actionExportProfile")}});
+		linha("Sys.Collection", &colecoes,
+		      {{"Sys.NewF", obs("actionNewSceneCollection")},
+		       {"Sys.Duplicate", obs("actionDupSceneCollection")},
+		       {"Sys.Rename", obs("actionRenameSceneCollection")},
+		       {"Sys.Remove", obs("actionRemoveSceneCollection")},
+		       {"Sys.Import", obs("actionImportSceneCollection")},
+		       {"Sys.Export", obs("actionExportSceneCollection")},
+		       {"Sys.Missing", obs("actionShowMissingFiles")}});
+		linha("Sys.Recordings", nullptr,
+		      {{"Sys.ShowRecordings", obs("actionShow_Recordings")}, {"Sys.Remux", obs("actionRemux")}});
+		linha("Sys.Folders", nullptr,
+		      {{"Sys.SettingsFolder", obs("actionShowSettingsFolder")},
+		       {"Sys.ProfileFolder", obs("actionShowProfileFolder")}});
+		linha("Sys.Logs", nullptr,
+		      {{"Sys.ShowLogs", obs("actionShowLogs")},
+		       {"Sys.CurrentLog", obs("actionViewCurrentLog")},
+		       {"Sys.CrashLogs", obs("actionShowCrashLogs")}});
+		linha("Sys.Program", nullptr,
+		      {{"Sys.Plugins", obs("actionOpenPluginManager")},
+		       {"Sys.Repair", obs("actionRepair")},
+		       {"Sys.SafeMode", obs("actionRestartSafe")},
+		       {"Sys.TestDesk",
+			[this]() {
+				pl_mesa_teste_open(this);
+			}},
+		       {"Sys.About", obs("actionShowAbout")}});
+		layout->addStretch(1);
+
+		encherListas();
+		/* trocar de perfil ou de coleção vale na hora (como no menu do OBS) */
+		connect(perfis, &QComboBox::textActivated, this, [this](const QString &n) {
+			obs_frontend_set_current_profile(n.toUtf8().constData());
+			QTimer::singleShot(800, this, [this]() { encherListas(); });
+		});
+		connect(colecoes, &QComboBox::textActivated, this, [this](const QString &n) {
+			obs_frontend_set_current_scene_collection(n.toUtf8().constData());
+			QTimer::singleShot(800, this, [this]() { encherListas(); });
+		});
+		return page;
+	}
+
 	QWidget *buildPlugins()
 	{
 		QVBoxLayout *layout;
