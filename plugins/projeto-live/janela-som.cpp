@@ -452,6 +452,7 @@ public:
 		sub->setWordWrap(true);
 		sub->setStyleSheet(QString("color: %1; font-size: 11px;").arg(SOMUN_GRAY));
 		col->addWidget(sub);
+		sub->setVisible(!dica.isEmpty()); /* 09/12: sem frase de ajuda embaixo (varredura de textos) */
 
 		connect(fader, &QSlider::valueChanged, this, [this](int v) {
 			if (lendo) {
@@ -591,6 +592,7 @@ public:
 		/* no canto: o assistente de microfone */
 		auto *pe = new QHBoxLayout();
 		auto *dica = new QLabel(msg("Som.Hint"), this);
+		dica->setVisible(!dica->text().isEmpty());
 		dica->setWordWrap(true);
 		dica->setStyleSheet(QString("color: %1;").arg(SOMUN_GRAY));
 		pe->addWidget(dica, 1);
