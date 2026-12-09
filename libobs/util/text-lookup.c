@@ -117,7 +117,9 @@ static bool lookup_gettoken(struct lexer *lex, struct strref *str)
 		}
 	}
 
-	return (str->len != 0);
+	/* somun (09/12): um texto vazio ("") é um texto, não o fim do arquivo — antes ele parava a leitura e
+	 * tudo que vinha depois ficava sem tradução */
+	return str->array != NULL && (str->len != 0 || *str->array == '"');
 }
 
 static inline bool lookup_goto_nextline(struct lexer *p)

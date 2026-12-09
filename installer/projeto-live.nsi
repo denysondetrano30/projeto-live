@@ -46,9 +46,9 @@ BrandingText "${PRODUCT} ${VERSION}"
 
 !define MUI_ABORTWARNING
 !define MUI_WELCOMEPAGE_TITLE "Instalar o ${PRODUCT}"
-!define MUI_WELCOMEPAGE_TEXT "Este instalador coloca no computador:$\r$\n$\r$\n  • o OBS do Projeto Live (transmissão, câmeras de celular, tela vertical)$\r$\n  • o somun tela (letras, Bíblia, vídeos no telão)$\r$\n$\r$\nTambém libera os dois na rede do Windows e cria os atalhos.$\r$\n$\r$\nFeche o OBS e o somun tela antes de continuar."
+!define MUI_WELCOMEPAGE_TEXT "Este instalador coloca no computador:$\r$\n$\r$\n  • o somun live (transmissão, câmeras de celular, tela vertical)$\r$\n  • o somun tela (letras, Bíblia, vídeos no telão)$\r$\n$\r$\nTambém libera os dois na rede do Windows e cria os atalhos.$\r$\n$\r$\nFeche o somun live e o somun tela antes de continuar."
 !define MUI_FINISHPAGE_RUN "${OBS_EXE}"
-!define MUI_FINISHPAGE_RUN_TEXT "Abrir o OBS do Projeto Live"
+!define MUI_FINISHPAGE_RUN_TEXT "Abrir o somun live"
 
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
@@ -125,8 +125,14 @@ Section "Projeto Live" SecMain
 	; Atalhos (a pasta de trabalho do OBS precisa ser a do obs64.exe).
 	CreateDirectory "$SMPROGRAMS\${PRODUCT}"
 	SetOutPath "$INSTDIR\OBS\bin\64bit"
-	CreateShortcut "$SMPROGRAMS\${PRODUCT}\Projeto Live (OBS).lnk" "${OBS_EXE}"
-	CreateShortcut "$DESKTOP\Projeto Live (OBS).lnk" "${OBS_EXE}"
+	; somun (09/12): o atalho do OBS se chama "somun live", com o ícone "live." (sai "Projeto Live (OBS)")
+	Delete "$SMPROGRAMS\${PRODUCT}\Projeto Live (OBS).lnk"
+	Delete "$DESKTOP\Projeto Live (OBS).lnk"
+	SetOutPath "$INSTDIR"
+	File "somun-live.ico"
+	SetOutPath "$INSTDIR\OBS\bin\64bit"
+	CreateShortcut "$SMPROGRAMS\${PRODUCT}\somun live.lnk" "${OBS_EXE}" "" "$INSTDIR\somun-live.ico" 0
+	CreateShortcut "$DESKTOP\somun live.lnk" "${OBS_EXE}" "" "$INSTDIR\somun-live.ico" 0
 	SetOutPath "$INSTDIR\Projecao"
 	; somun (08/12): o atalho da projeção se chama "somun tela" (sai o antigo "Projeto Live (Projeção)")
 	Delete "$SMPROGRAMS\${PRODUCT}\Projeto Live (Projeção).lnk"
@@ -173,6 +179,7 @@ Section "Uninstall"
 	Pop $0
 
 	Delete "$DESKTOP\Projeto Live (OBS).lnk"
+	Delete "$DESKTOP\somun live.lnk"
 	Delete "$DESKTOP\Projeto Live (Projeção).lnk"
 	Delete "$DESKTOP\somun tela.lnk"
 	RMDir /r "$SMPROGRAMS\${PRODUCT}"
@@ -180,6 +187,7 @@ Section "Uninstall"
 	RMDir /r "$INSTDIR\Projecao"
 	Delete "$INSTDIR\Desinstalar.exe"
 	Delete "$INSTDIR\somun-versao.txt"
+	Delete "$INSTDIR\somun-live.ico"
 	RMDir "$INSTDIR"
 	DeleteRegKey HKLM "${UNINSTALL_KEY}"
 	; As configurações (cenas, perfis, músicas) ficam na pasta do usuário e não são apagadas.
