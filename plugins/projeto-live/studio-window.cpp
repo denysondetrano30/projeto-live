@@ -1503,15 +1503,55 @@ public:
 
 private:
 	/* O "⋯": tudo do OBS que não precisa ficar na tela. */
+public:
+	/* 09/12: o painel Cor das câmeras (antes no menu ⋯, agora em Sobreposições) */
+	void toggleColor()
+	{
+		if (watchingNow) {
+			return; /* com o Acompanhar, a Cor mora no monitor 2 */
+		}
+		colorHere = !colorHere;
+		refresh();
+		raise();
+		activateWindow();
+	}
+
+private:
 	void showMoreMenu()
 	{
+		/* 09/12 (desenho aprovado por ela): grupos, sem parênteses, atalho em cinza à direita. A Cor das
+		 * câmeras foi para Sobreposições; os menus do OBS ("Avançado") foram para Configurações › Sistema. */
 		QMenu menu(this);
+		menu.setStyleSheet(
+			QString("QMenu { background: %1; border: 1px solid %2; border-radius: 8px; padding: 6px; }"
+				"QMenu::item { padding: 7px 28px 7px 26px; border-radius: 5px; color: %3; }"
+				"QMenu::item:selected { background: %2; }"
+				"QMenu::item:disabled { color: %4; }"
+				"QMenu::separator { height: 1px; background: %2; margin: 5px 4px; }")
+				.arg(QString(SOMUN_PANEL2))
+				.arg(QString(SOMUN_LINE2))
+				.arg(QString(SOMUN_TEXT))
+				.arg(QString(SOMUN_GRAY)));
 
+		QAction *destinations = menu.addAction(msg("Studio.Destinations"));
+		QAction *settings = menu.addAction(msg("Studio.Settings"));
+		menu.addSeparator();
+
+		QAction *artes = menu.addAction(msg("Studio.ArtesMenu"));
+		QAction *color = nullptr; /* saiu do menu (09/12) */
+		QAction *transitions = menu.addAction(msg("Studio.TransitionsMenu"));
+		QAction *virtualCam = menu.addAction(msg("Studio.VirtualCam"));
+		virtualCam->setCheckable(true);
+		virtualCam->setChecked(obs_frontend_virtualcam_active());
+		menu.addSeparator();
+
+		QAction *studio = menu.addAction(msg("Studio.StudioMode"));
+		studio->setCheckable(true);
+		studio->setChecked(obs_frontend_preview_program_mode_active());
 		QAction *watch = menu.addAction(msg("Studio.Watch"));
 		watch->setCheckable(true);
 		watch->setChecked(pl_watch_wanted());
 		if (!pl_watch_available()) {
-			watch->setText(msg("Studio.WatchNeedsTwo"));
 			watch->setEnabled(false);
 		}
 		QString keyName = pl_talk_key_name();
@@ -1519,44 +1559,13 @@ private:
 			msg("Studio.TalkKey").arg(keyName.isEmpty() ? msg("TalkKey.NoneShort") : keyName));
 		menu.addSeparator();
 
-		QAction *artes = menu.addAction(msg("Studio.ArtesMenu"));
-		/* Com o Acompanhar, o modo Cor é o botão "Cor" do monitor 2. */
-		QAction *color = nullptr;
-		if (!watchingNow) {
-			color = menu.addAction(msg("Studio.ColorMenu"));
-			color->setCheckable(true);
-			color->setChecked(colorHere);
-		}
-		QAction *transitions = menu.addAction(msg("Studio.TransitionsMenu"));
-		QAction *studio = menu.addAction(msg("Studio.StudioMode"));
-		studio->setCheckable(true);
-		studio->setChecked(obs_frontend_preview_program_mode_active());
-		studio->setToolTip(msg("Studio.StudioModeHint"));
-		QAction *virtualCam = menu.addAction(msg("Studio.VirtualCam"));
-		virtualCam->setCheckable(true);
-		virtualCam->setChecked(obs_frontend_virtualcam_active());
-		virtualCam->setToolTip(msg("Studio.VirtualCamHint"));
-		menu.setToolTipsVisible(true);
+		QAction *undo = menu.addAction(msg("Studio.Undo"));
 		menu.addSeparator();
 
-		QAction *destinations = menu.addAction(msg("Studio.Destinations"));
-		QAction *undo = menu.addAction(msg("Studio.Undo"));
-		QAction *settings = menu.addAction(msg("Studio.Settings"));
-		QAction *toObs = menu.addAction(msg("Studio.ToObs"));
 		QAction *deck = menu.addAction(msg("Deck.Menu"));
-		menu.addSeparator();
 		QAction *report = menu.addAction(msg("Relatar.Menu"));
-		/* Os menus do OBS (Arquivo, Editar, Visualizar...): os mesmos, não uma cópia. */
-		if (auto *main = qobject_cast<QMainWindow *>(obsWindow())) {
-			QMenu *obsMenus = menu.addMenu(msg("Studio.ObsMenus"));
-			/* 02/12: a mesa de teste (pedido 06), só para teste da central de comandos */
-			QAction *mesa = obsMenus->addAction(msg("Mesa.Menu"));
-			connect(mesa, &QAction::triggered, this, [this]() { pl_mesa_teste_open(this); });
-			obsMenus->addSeparator();
-			for (QAction *action : main->menuBar()->actions()) {
-				obsMenus->addAction(action);
-			}
-		}
+		menu.addSeparator();
+		QAction *toObs = menu.addAction(msg("Studio.ToObs"));
 
 		QAction *chosen = menu.exec(moreButton->mapToGlobal(QPoint(0, moreButton->height())));
 		if (!chosen) {
@@ -2259,6 +2268,13 @@ void pl_studio_cut()
 }
 
 /* 02/12: a central de comandos (somun-central.cpp) chama a transição por aqui. */
+void pl_studio_color_toggle()
+{
+	if (studioWindow) {
+		studioWindow->toggleColor();
+	}
+}
+
 void pl_studio_transition()
 {
 	transitionFromAnywhere();

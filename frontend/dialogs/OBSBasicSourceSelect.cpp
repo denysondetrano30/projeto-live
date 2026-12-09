@@ -25,8 +25,13 @@
 
 #include "qt-wrappers.hpp"
 
+#include <QLabel>
+#include <QLineEdit>
 #include <QList>
 #include <QMessageBox>
+#include <QPushButton>
+#include <QScrollArea>
+#include <QSet>
 
 #include "moc_OBSBasicSourceSelect.cpp"
 
@@ -285,7 +290,209 @@ OBSBasicSourceSelect::OBSBasicSourceSelect(OBSBasic *parent, undo_stack &undo_s)
 		}
 	});
 
+	somunBuild();
+
 	App()->DisableHotkeys();
+}
+
+/* somun (09/12, desenho aprovado por ela): busca, Recentes (miniaturas, um clique reaproveita) e botões
+ * grandes por grupo; um clique cria a fonte na cena da Prévia e abre as propriedades. Some a lista do OBS,
+ * o "Tornar a fonte visível" (sempre visível) e o "Obsoleto". */
+namespace {
+struct SomunTipo {
+	const char *id;
+	const char *nome;
+};
+struct SomunGrupo {
+	const char *titulo;
+	std::vector<SomunTipo> tipos;
+};
+const std::vector<SomunGrupo> &somunGrupos()
+{
+	static const std::vector<SomunGrupo> g = {
+		{"Câmeras",
+		 {{"projeto_live_phone_source", "cam."},
+		  {"somun_webcam_source", "Celular sem app"},
+		  {"dshow_input", "Câmera / captura"},
+		  {"av_capture_input", "Câmera / captura"},
+		  {"v4l2_input", "Câmera / captura"}}},
+		{"Computador",
+		 {{"monitor_capture", "Tela"},
+		  {"screen_capture", "Tela"},
+		  {"xshm_input", "Tela"},
+		  {"window_capture", "Janela"},
+		  {"game_capture", "Jogo"}}},
+		{"Mídia",
+		 {{"ffmpeg_source", "Vídeo"},
+		  {"image_source", "Imagem"},
+		  {"slideshow", "Slides"},
+		  {"vlc_source", "Lista de vídeos"}}},
+		{"tela.",
+		 {{"projeto_live_mirror", "tela"},
+		  {"projeto_live_mirror_vertical", "tela vertical"},
+		  {"projeto_live_caption", "Legenda"}}},
+		{"Gráficos",
+		 {{"text_gdiplus", "Texto"},
+		  {"text_ft2_source", "Texto"},
+		  {"color_source", "Cor"},
+		  {"browser_source", "Página web"},
+		  {"scene", "Cena"}}},
+	};
+	return g;
+}
+
+bool somunTipoExiste(const char *id)
+{
+	if (strcmp(id, "scene") == 0) {
+		return true;
+	}
+	const char *t;
+	const char *u;
+	for (size_t i = 0; obs_enum_input_types2(i, &t, &u); i++) {
+		if (strcmp(u, id) == 0) {
+			uint32_t caps = obs_get_source_output_flags(t);
+			return !(caps & (OBS_SOURCE_CAP_DISABLED | OBS_SOURCE_DEPRECATED));
+		}
+	}
+	return false;
+}
+} // namespace
+
+void OBSBasicSourceSelect::somunBuild()
+{
+	setWindowTitle(QString::fromUtf8("Adicionar fonte"));
+	setStyleSheet(QString::fromUtf8(
+		"QDialog, QFrame#dialogInner, QFrame#sourcesFrame, QFrame#selectSourceContainer, QFrame#selectSourceFrame,"
+		" QScrollArea, QWidget#somunGrupos { background: #1C1C1C; border: none; }"
+		"QWidget { font-family: 'Outfit'; color: #F2F2F2; }"
+		"QLabel#somunTitulo { color: #8C8C8C; font-size: 12px; font-weight: 600; }"
+		"QLineEdit#somunBusca { background: #141414; border: 1px solid #2A2A2A; border-radius: 6px;"
+		" padding: 5px 10px; color: #F2F2F2; }"
+		"QPushButton#somunTipo { background: #232323; border: 1px solid #2A2A2A; border-radius: 6px;"
+		" min-width: 170px; min-height: 40px; padding: 0 12px; text-align: left; font-size: 14px; }"
+		"QPushButton#somunTipo:hover { background: #2A2A2A; border-color: #3A3A3A; }"
+		"QPushButton#somunTipo:pressed { background: #3A3A3A; }"));
+
+	/* sai a lista do OBS e o rodapé (fecha no X; a fonte nasce sempre visível) */
+	ui->selectTypeFrame->hide();
+	ui->sourceVisible->setChecked(true);
+	ui->footer->hide();
+	ui->sourceSelectDescription->hide();
+	ui->addExistingContainer->hide();
+	ui->deprecatedFrame->hide();
+	ui->sourceSelectTitle->setObjectName("somunTitulo");
+	ui->sourceSelectTitle->setText(QString::fromUtf8("Recentes"));
+	ui->existingScrollArea->setMaximumHeight(150);
+
+	auto *col = ui->verticalLayout_2;
+	auto *busca = new QLineEdit(this);
+	busca->setObjectName("somunBusca");
+	busca->setPlaceholderText(QString::fromUtf8("Buscar"));
+	busca->setClearButtonEnabled(true);
+	col->insertWidget(0, busca);
+	connect(busca, &QLineEdit::textChanged, this, &OBSBasicSourceSelect::somunFilter);
+
+	auto *area = new QScrollArea(this);
+	area->setWidgetResizable(true);
+	area->setFrameShape(QFrame::NoFrame);
+	auto *grupos = new QWidget(area);
+	grupos->setObjectName("somunGrupos");
+	auto *gl = new QVBoxLayout(grupos);
+	gl->setContentsMargins(0, 4, 0, 0);
+	gl->setSpacing(12);
+	area->setWidget(grupos);
+	col->addWidget(area, 1);
+
+	OBSBasic *main = OBSBasic::Get();
+	QSet<QString> usados;
+	auto botao = [this, main](QWidget *pai, const QString &id, const QString &nome) {
+		auto *b = new QPushButton(main->GetSourceIcon(id.toUtf8().constData()), nome, pai);
+		b->setObjectName("somunTipo");
+		b->setIconSize(QSize(18, 18));
+		b->setCursor(Qt::PointingHandCursor);
+		b->setAutoDefault(false);
+		connect(b, &QPushButton::clicked, this, [this, id]() {
+			if (id == "scene") {
+				/* Cena: os Recentes passam a mostrar as cenas (um clique põe a cena dentro) */
+				selectedTypeId = id;
+				ui->sourceSelectTitle->setText(QString::fromUtf8("Cenas"));
+				updateExistingSources();
+				return;
+			}
+			selectedTypeId = id;
+			createNew();
+		});
+		return b;
+	};
+	auto grupo = [&](const QString &titulo, const std::vector<std::pair<QString, QString>> &tipos) {
+		if (tipos.empty()) {
+			return;
+		}
+		auto *caixa = new QWidget(grupos);
+		auto *v = new QVBoxLayout(caixa);
+		v->setContentsMargins(0, 0, 0, 0);
+		v->setSpacing(8);
+		auto *t = new QLabel(titulo, caixa);
+		t->setObjectName("somunTitulo");
+		v->addWidget(t);
+		auto *linha = new QWidget(caixa);
+		auto *flow = new FlowLayout(linha, 0, 8, 8);
+		std::vector<QWidget *> bs;
+		for (auto &tp : tipos) {
+			QPushButton *b = botao(linha, tp.first, tp.second);
+			flow->addWidget(b);
+			bs.push_back(b);
+		}
+		v->addWidget(linha);
+		gl->addWidget(caixa);
+		somunGroups.emplace_back(caixa, bs);
+	};
+
+	for (const SomunGrupo &g : somunGrupos()) {
+		std::vector<std::pair<QString, QString>> tipos;
+		QSet<QString> nomes;
+		for (const SomunTipo &t : g.tipos) {
+			QString nome = QString::fromUtf8(t.nome);
+			if (!somunTipoExiste(t.id) || nomes.contains(nome)) {
+				continue;
+			}
+			nomes.insert(nome);
+			usados.insert(QString::fromUtf8(t.id));
+			tipos.emplace_back(QString::fromUtf8(t.id), nome);
+		}
+		grupo(QString::fromUtf8(g.titulo), tipos);
+	}
+	/* o que não está em nenhum grupo (plugins) vai em "Outros", sem os só de áudio e os obsoletos */
+	std::vector<std::pair<QString, QString>> outros;
+	const char *t;
+	const char *u;
+	for (size_t i = 0; obs_enum_input_types2(i, &t, &u); i++) {
+		QString id = QString::fromUtf8(u);
+		uint32_t caps = obs_get_source_output_flags(t);
+		if (usados.contains(id) || (caps & (OBS_SOURCE_CAP_DISABLED | OBS_SOURCE_DEPRECATED)) ||
+		    ((caps & OBS_SOURCE_AUDIO) && !(caps & OBS_SOURCE_VIDEO))) {
+			continue;
+		}
+		usados.insert(id);
+		outros.emplace_back(id, getDisplayNameForSourceType(id));
+	}
+	grupo(QString::fromUtf8("Outros"), outros);
+	gl->addStretch(1);
+	resize(980, 640);
+}
+
+void OBSBasicSourceSelect::somunFilter(const QString &text)
+{
+	QString q = text.trimmed();
+	for (auto &g : somunGroups) {
+		bool algum = false;
+		for (QWidget *b : g.second) {
+			bool ver = q.isEmpty() || static_cast<QPushButton *>(b)->text().contains(q, Qt::CaseInsensitive);
+			b->setVisible(ver);
+			algum = algum || ver;
+		}
+		g.first->setVisible(algum);
+	}
 }
 
 OBSBasicSourceSelect::~OBSBasicSourceSelect()
@@ -587,6 +794,13 @@ void OBSBasicSourceSelect::sourceButtonToggled(QAbstractButton *button, bool che
 
 	if (!sourceButton) {
 		clearSelectedItems();
+		return;
+	}
+
+	/* somun (09/12): um clique num Recente (ou numa Cena) já põe na cena da Prévia */
+	if (checked && !ctrlDown && !shiftDown) {
+		addExisting(std::string(sourceButton->uuid()), true);
+		close();
 		return;
 	}
 

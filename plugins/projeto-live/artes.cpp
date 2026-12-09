@@ -24,6 +24,7 @@
  */
 
 #include "artes.h"
+#include "studio-window.h"
 
 #include <obs-frontend-api.h>
 #include <obs-module.h>
@@ -1984,12 +1985,18 @@ public:
 		side->addWidget(empty);
 		buildWherePanel(side);
 		buildTextPanel(side);
+		/* 09/12 (ela): a Cor das câmeras mora aqui, junto do que vai por cima do PGM */
+		auto *cor = new QPushButton(msg("Studio.ColorMenu"), this);
+		cor->setAutoDefault(false);
+		connect(cor, &QPushButton::clicked, this, []() { pl_studio_color_toggle(); });
+		side->addWidget(cor);
 		auto *add = new QPushButton(msg("Artes.Add"), this);
 		somun_make_primary(add);
 		connect(add, &QPushButton::clicked, this,
 			[this, add]() { addMenu(this, add->mapToGlobal(QPoint(0, add->height()))); });
 		side->addWidget(add);
 		auto *hint = new QLabel(msg("Artes.EditorHint"), this);
+		hint->setVisible(!hint->text().isEmpty()); /* 09/12: sem frase de ajuda */
 		hint->setWordWrap(true);
 		hint->setStyleSheet(QString("color: %1;").arg(SOMUN_GRAY));
 		side->addWidget(hint);

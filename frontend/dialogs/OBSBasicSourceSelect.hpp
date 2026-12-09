@@ -78,6 +78,11 @@ private:
 
 	void updateButtonVisibility();
 
+	/* somun (09/12): a nossa cara — botões por grupo, busca, Recentes, um clique adiciona */
+	void somunBuild();
+	void somunFilter(const QString &text);
+	std::vector<std::pair<QWidget *, std::vector<QWidget *>>> somunGroups;
+
 signals:
 	void sourcesUpdated();
 	void selectedItemsChanged();

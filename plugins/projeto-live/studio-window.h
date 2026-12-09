@@ -34,6 +34,8 @@ QWidget *pl_studio_screens_create(QWidget *parent);
 void pl_studio_cut();
 /* 02/12: a transição, para a central de comandos (somun-central.cpp) */
 void pl_studio_transition();
+/* 09/12: liga/desliga o painel Cor das câmeras (o botão mora em Sobreposições) */
+void pl_studio_color_toggle();
 /* 01/12: Stream Deck/Companion: "toggle", "start", "stop" (e "pause", "resume", "toggle_pause" na gravação). */
 void pl_studio_deck_stream(const char *acao);
 void pl_studio_deck_record(const char *acao);
