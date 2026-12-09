@@ -56,6 +56,7 @@
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QWidget>
+#include <QWidgetAction>
 #include <QInputDialog>
 #include <QLineEdit>
 
@@ -63,6 +64,8 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <cstring>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -320,6 +323,88 @@ void dialogoAgrupar(QWidget *de, const std::string &grupoId, const std::string &
 }
 
 /* ------------------------------------------------------------------------- */
+/* 09/12, pedido 08 etapa 3: o pan (botão redondo). Arrastar para cima/baixo; dois cliques = centro. */
+
+class Knob : public QWidget {
+public:
+	explicit Knob(QWidget *parent) : QWidget(parent)
+	{
+		setFixedSize(28, 28);
+		setCursor(Qt::SizeVerCursor);
+	}
+
+	std::function<void(float)> mudou; /* -1 (esquerda) a 1 (direita) */
+
+	float valor() const { return atual; }
+	bool arrastando() const { return segurando; }
+	void setValor(float v)
+	{
+		v = std::max(-1.0f, std::min(1.0f, v));
+		if (std::abs(v - atual) > 0.001f) {
+			atual = v;
+			atualizarDica();
+			update();
+		}
+	}
+
+protected:
+	void paintEvent(QPaintEvent *) override
+	{
+		QPainter p(this);
+		p.setRenderHint(QPainter::Antialiasing);
+		QRectF r = QRectF(rect()).adjusted(1, 1, -1, -1);
+		p.setPen(QPen(QColor(SOMUN_LINE2), 1));
+		p.setBrush(QColor(SOMUN_LINE));
+		p.drawEllipse(r);
+		p.translate(r.center());
+		p.rotate(atual * 135.0);
+		p.setPen(QPen(QColor(SOMUN_TEXT), 2, Qt::SolidLine, Qt::RoundCap));
+		p.drawLine(QPointF(0, -3), QPointF(0, -r.height() / 2 + 3));
+	}
+	void mousePressEvent(QMouseEvent *e) override
+	{
+		segurando = true;
+		yInicio = e->position().y();
+		vInicio = atual;
+	}
+	void mouseMoveEvent(QMouseEvent *e) override
+	{
+		if (!segurando) {
+			return;
+		}
+		float v = vInicio + (float)(yInicio - e->position().y()) / 80.0f;
+		/* encosta no centro (fácil de achar o meio) */
+		if (std::abs(v) < 0.04f) {
+			v = 0.0f;
+		}
+		mudar(v);
+	}
+	void mouseReleaseEvent(QMouseEvent *) override { segurando = false; }
+	void mouseDoubleClickEvent(QMouseEvent *) override { mudar(0.0f); }
+	void wheelEvent(QWheelEvent *e) override { mudar(atual + (e->angleDelta().y() > 0 ? 0.05f : -0.05f)); }
+
+private:
+	void mudar(float v)
+	{
+		setValor(v);
+		if (mudou) {
+			mudou(atual);
+		}
+	}
+	void atualizarDica()
+	{
+		int pct = (int)std::lround(std::abs(atual) * 100.0f);
+		QString lado = pct == 0 ? QStringLiteral("C") : QString("%1 %2").arg(atual < 0 ? "L" : "R").arg(pct);
+		setToolTip(QString::fromUtf8(obs_module_text("Som.PanTip")) + QStringLiteral(" · ") + lado);
+	}
+
+	float atual = 0.0f;
+	bool segurando = false;
+	double yInicio = 0.0;
+	float vInicio = 0.0f;
+};
+
+/* ------------------------------------------------------------------------- */
 /* Um canal                                                                  */
 
 class Card : public QFrame {
@@ -441,8 +526,150 @@ public:
 	 * nome e o valor em dB embaixo. Clicar no nome cala/volta; mudo = nome apagado e "mudo" no lugar
 	 * do dB. O resto (fone, filtros, toca nesta entrada) fica no botão direito.
 	 */
+	/*
+	 * 09/12, pedido 08 etapa 3: a faixa da janela Som com cara de Reaper (desenho aprovado por ela, cores
+	 * "Clara"): faixinha de cor, caixa de efeitos, pan, fader + medidor, dB, M e S, nome em até duas linhas
+	 * e de onde vem. O fone do canal e a cor ficam no botão direito.
+	 */
+	void buildFaixa()
+	{
+		setFixedWidth(76);
+		setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
+		setObjectName("somunFaixa");
+		setStyleSheet(QString("QFrame#somunFaixa { background: %1; border-radius: 6px; }").arg(SOMUN_PANEL2));
+		auto *outer = new QVBoxLayout(this);
+		outer->setContentsMargins(5, 6, 5, 6);
+		outer->setSpacing(6);
+
+		corFaixa = new QFrame(this);
+		corFaixa->setFixedHeight(5);
+		outer->addWidget(corFaixa);
+
+		caixaFx = new QScrollArea(this);
+		caixaFx->setObjectName("somunFx");
+		caixaFx->setFixedHeight(84);
+		caixaFx->setWidgetResizable(true);
+		caixaFx->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+		caixaFx->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+		caixaFx->setStyleSheet(QString("QScrollArea#somunFx { background: %1; border: 1px solid %2;"
+					       " border-radius: 4px; }"
+					       "QScrollArea#somunFx > QWidget > QWidget { background: transparent; }")
+					       .arg(QString(SOMUN_BLACK), QString(SOMUN_LINE)));
+		outer->addWidget(caixaFx);
+
+		pan = new Knob(this);
+		auto *panLinha = new QHBoxLayout();
+		panLinha->setContentsMargins(0, 0, 0, 0);
+		panLinha->addStretch(1);
+		panLinha->addWidget(pan);
+		panLinha->addStretch(1);
+		outer->addLayout(panLinha);
+		pan->mudou = [this](float v) {
+			obs_source_t *target = obs_weak_source_get_source(source);
+			if (target) {
+				obs_source_set_balance_value(target, (v + 1.0f) / 2.0f);
+				obs_source_release(target);
+				pl_som_salvar();
+			}
+		};
+
+		auto *faderRow = new QHBoxLayout();
+		faderRow->setContentsMargins(0, 0, 0, 0);
+		faderRow->setSpacing(6);
+		faderRow->addStretch(1);
+		slider = new QSlider(Qt::Vertical, this);
+		slider->setRange(0, 1000);
+		slider->setPageStep(50);
+		slider->setFocusPolicy(Qt::NoFocus);
+		slider->setMinimumHeight(70);
+		slider->setStyleSheet(
+			QString("QSlider::groove:vertical { background: %1; width: 8px; border-radius: 4px; }"
+				"QSlider::handle:vertical { background: %2; height: 14px; margin: 0 -9px;"
+				" border-radius: 3px; }"
+				"QSlider::add-page:vertical, QSlider::sub-page:vertical { background: transparent; }")
+				.arg(QString(SOMUN_LINE))
+				.arg(QString(SOMUN_WHITE)));
+		faderRow->addWidget(slider);
+		meter = new Meter(this, true);
+		faderRow->addWidget(meter);
+		faderRow->addStretch(1);
+		outer->addLayout(faderRow, 1);
+		connect(slider, &QSlider::valueChanged, this, [this](int value) {
+			if (fader && !syncing) {
+				pl_central_volume(uuid().c_str(), (float)value / 1000.0f, PL_ORIGEM_TELA);
+			}
+		});
+
+		volume = new NomeLabel(this);
+		volume->setAlignment(Qt::AlignCenter);
+		volume->setStyleSheet(QString("color: %1; font-size: 11px;").arg(SOMUN_GRAY2));
+		outer->addWidget(volume);
+
+		/* M (mudo) e S (solo no fone): aceso = branco com letra preta (vermelho é só para o que está no ar) */
+		const QString botao =
+			QString("QPushButton { background: %1; border: 1px solid %2; border-radius: 3px; color: %3;"
+				" font-size: 11px; font-weight: 700; }"
+				"QPushButton:checked { background: %4; border-color: %4; color: %5; }")
+				.arg(QString(SOMUN_PANEL2), QString(SOMUN_LINE2), QString(SOMUN_GRAY2),
+				     QString(SOMUN_WHITE), QString(SOMUN_BLACK));
+		auto *ms = new QHBoxLayout();
+		ms->setContentsMargins(0, 0, 0, 0);
+		ms->setSpacing(4);
+		mute = new QPushButton(QStringLiteral("M"), this);
+		mute->setCheckable(true);
+		mute->setFixedHeight(22);
+		mute->setAutoDefault(false);
+		mute->setFocusPolicy(Qt::NoFocus);
+		mute->setToolTip(QString::fromUtf8(obs_module_text("Audio.Mute")));
+		mute->setStyleSheet(botao);
+		solo = new QPushButton(QStringLiteral("S"), this);
+		solo->setCheckable(true);
+		solo->setFixedHeight(22);
+		solo->setAutoDefault(false);
+		solo->setFocusPolicy(Qt::NoFocus);
+		solo->setToolTip(QString::fromUtf8(obs_module_text("Som.SoloTip")));
+		solo->setStyleSheet(botao);
+		ms->addWidget(mute, 1);
+		ms->addWidget(solo, 1);
+		outer->addLayout(ms);
+		connect(mute, &QPushButton::clicked, this,
+			[this](bool on) { pl_central_mudo(uuid().c_str(), on, PL_ORIGEM_TELA); });
+		connect(solo, &QPushButton::clicked, this, [this](bool on) { pl_mix_solo_set(uuid().c_str(), on); });
+
+		/* o nome inteiro, em até duas linhas (sem "StudioLiv…") */
+		name = new QLabel(this);
+		name->setAlignment(Qt::AlignHCenter | Qt::AlignTop);
+		name->setWordWrap(true);
+		name->setStyleSheet("font-size: 12px; font-weight: 600;");
+		name->setFixedHeight(QFontMetrics(name->font()).lineSpacing() * 2 + 4);
+		name->setCursor(Qt::IBeamCursor);
+		name->setToolTip(QString::fromUtf8(obs_module_text("Som.RenameHint")));
+		outer->addWidget(name);
+		origem = new NomeLabel(this);
+		origem->setAlignment(Qt::AlignCenter);
+		origem->setStyleSheet(QString("color: %1; font-size: 10px;").arg(SOMUN_GRAY));
+		outer->addWidget(origem);
+		name->installEventFilter(this);
+
+		phone = new QPushButton(this);
+		phone->setCheckable(true);
+		phone->hide();
+		tag = new QLabel(this);
+		tag->hide();
+		scenePlay = new QCheckBox(this);
+		scenePlay->hide();
+
+		setContextMenuPolicy(Qt::CustomContextMenu);
+		connect(this, &QWidget::customContextMenuRequested, this,
+			[this](const QPoint &pos) { uprightMenu(pos); });
+	}
+
 	void buildUpright()
 	{
+		if (janela) {
+			buildFaixa();
+			return;
+		}
 		setMinimumWidth(64);
 		setMaximumWidth(128);
 		setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
@@ -677,6 +904,70 @@ public:
 			}
 			agrupar = menu.addAction(QString::fromUtf8(obs_module_text("Som.Agrupar")));
 		}
+		/* 09/12, etapa 3: na faixa, o volume do fone e a cor moram aqui */
+		std::vector<std::pair<QAction *, std::string>> cores;
+		if (janela && caixaFx) {
+			menu.addSeparator();
+			auto *foneCaixa = new QWidget(&menu);
+			auto *foneLinha = new QHBoxLayout(foneCaixa);
+			foneLinha->setContentsMargins(12, 4, 12, 4);
+			foneLinha->setSpacing(8);
+			foneLinha->addWidget(
+				new QLabel(QString::fromUtf8(obs_module_text("Som.Mix.FoneShort")), foneCaixa));
+			auto *nivel = new QSlider(Qt::Horizontal, foneCaixa);
+			nivel->setRange(0, 1000);
+			nivel->setMinimumWidth(140);
+			obs_source_t *alvo = obs_weak_source_get_source(source);
+			if (alvo) {
+				nivel->setValue(
+					obs_source_get_monitoring_enabled(alvo)
+						? std::max(1, (int)std::lround(
+								      volumeParaPosicao(
+									      obs_source_get_monitoring_volume(alvo)) *
+								      1000.0f))
+						: 0);
+			}
+			obs_source_release(alvo);
+			foneLinha->addWidget(nivel, 1);
+			connect(nivel, &QSlider::valueChanged, this, [this](int v) {
+				obs_source_t *target = obs_weak_source_get_source(source);
+				if (!target) {
+					return;
+				}
+				if (v > 0) {
+					obs_source_set_monitoring_volume(target, posicaoParaVolume((float)v / 1000.0f));
+				}
+				bool ligado = obs_source_get_monitoring_enabled(target);
+				obs_source_release(target);
+				if ((v > 0) != ligado) {
+					setListening(v > 0);
+				}
+				pl_som_salvar();
+			});
+			auto *foneAcao = new QWidgetAction(&menu);
+			foneAcao->setDefaultWidget(foneCaixa);
+			menu.addAction(foneAcao);
+			QMenu *corMenu = menu.addMenu(QString::fromUtf8(obs_module_text("Som.Cor")));
+			obs_source_t *t = obs_weak_source_get_source(source);
+			bool escolhida = pl_som_cor_escolhida(t);
+			std::string atual = pl_som_cor(t);
+			obs_source_release(t);
+			for (const char *c : {"", "vozes", "instrumentos", "programa"}) {
+				const char *chave = !*c                              ? "Som.CorAuto"
+						    : strcmp(c, "vozes") == 0        ? "Som.CorVozes"
+						    : strcmp(c, "instrumentos") == 0 ? "Som.CorInstrumentos"
+										     : "Som.CorPrograma";
+				QAction *a = corMenu->addAction(QString::fromUtf8(obs_module_text(chave)));
+				a->setCheckable(true);
+				a->setChecked(*c ? (escolhida && atual == c) : !escolhida);
+				if (*c) {
+					QPixmap amostra(12, 12);
+					amostra.fill(QColor(pl_som_cor_hex(c)));
+					a->setIcon(QIcon(amostra));
+				}
+				cores.emplace_back(a, c);
+			}
+		}
 		menu.addSeparator();
 		QAction *filters = menu.addAction(QString::fromUtf8(obs_module_text("AudioFilters.Menu")));
 		QAction *advanced = menu.addAction(QString::fromUtf8(obs_module_text("AudioFilters.AdvancedMenu")));
@@ -684,6 +975,16 @@ public:
 		QAction *chosen = menu.exec(mapToGlobal(pos));
 		if (!chosen) {
 			return;
+		}
+		for (auto &c : cores) {
+			if (chosen == c.first) {
+				obs_source_t *target = obs_weak_source_get_source(source);
+				pl_som_cor_set(target, c.second.c_str());
+				obs_source_release(target);
+				corMostrada.clear();
+				refresh();
+				return;
+			}
 		}
 		if (agrupar && chosen == agrupar) {
 			dialogoAgrupar(this, std::string(), uuid());
@@ -773,11 +1074,11 @@ public:
 					 QString::fromUtf8(obs_module_text("Audio.UprightHint")));
 		}
 		/* 03/12, janela Som: os efeitos do canal, embaixo de "de onde vem" */
-		if (janela && origem) {
-			delete efeitos;
-			efeitos = pl_efeitos_canal_create(this, target);
-			auto *col = static_cast<QVBoxLayout *>(layout());
-			col->insertWidget(col->indexOf(origem) + 1, efeitos);
+		if (janela && caixaFx) {
+			/* 09/12, etapa 3: na caixa do topo da faixa */
+			efeitos = pl_efeitos_canal_create(caixaFx, target);
+			caixaFx->setWidget(efeitos); /* o antigo é apagado pela caixa */
+			corMostrada.clear();
 		}
 		shownMuted = -1;
 		isGlobal = global;
@@ -861,7 +1162,7 @@ public:
 		} else {
 			value = QString("%1 dB").arg(QString::number(db, 'f', 1));
 		}
-		if (upright && obs_source_get_monitoring_enabled(target)) {
+		if (upright && !janela && obs_source_get_monitoring_enabled(target)) {
 			value += QString::fromUtf8(" · ") + QString::fromUtf8(obs_module_text("Audio.ListenShort"));
 		}
 		/* 06/12: o que está só na prévia não vai para a live. 09/12 (pedido 08): a mídia na prévia toca só no
@@ -900,9 +1201,26 @@ public:
 				name->setText(atual);
 			}
 		}
+		if (janela && caixaFx) {
+			if (!pan->arrastando()) {
+				pan->setValor(obs_source_get_balance_value(target) * 2.0f - 1.0f);
+			}
+			{
+				QSignalBlocker block(solo);
+				solo->setChecked(pl_mix_solo(obs_source_get_uuid(target)));
+			}
+			std::string cor = pl_som_cor(target);
+			if (cor != corMostrada) {
+				corMostrada = cor;
+				corFaixa->setStyleSheet(QString("background: %1; border-radius: 2px;")
+								.arg(QString::fromUtf8(pl_som_cor_hex(cor))));
+			}
+		}
 		if (upright && shownMuted != (int)(muted || soPrevia)) {
 			shownMuted = (int)(muted || soPrevia);
-			name->setStyleSheet(QString("color: %1;").arg(shownMuted ? SOMUN_GRAY : SOMUN_TEXT));
+			name->setStyleSheet(QString("color: %1;%2")
+						    .arg(shownMuted ? SOMUN_GRAY : SOMUN_TEXT)
+						    .arg(janela ? " font-size: 12px; font-weight: 600;" : ""));
 		}
 		obs_source_release(target);
 
@@ -936,6 +1254,12 @@ private:
 	QLabel *origem = nullptr;
 	QWidget *efeitos = nullptr;
 	QSlider *foneNivel = nullptr;
+	/* 09/12, etapa 3: a faixa */
+	QFrame *corFaixa = nullptr;
+	QScrollArea *caixaFx = nullptr;
+	Knob *pan = nullptr;
+	QPushButton *solo = nullptr;
+	std::string corMostrada;
 	int shownMuted = -1;
 	obs_weak_source_t *source = nullptr;
 	obs_volmeter_t *volmeter = nullptr;
@@ -1013,7 +1337,8 @@ public:
 			name->setToolTip(QString::fromUtf8(obs_module_text("Som.GrupoTip")));
 			setObjectName("somunGrupo");
 			setStyleSheet(
-				QString("QFrame#somunGrupo { background: %1; border-radius: 6px; }").arg(SOMUN_PANEL2));
+				/* 09/12, etapa 3: mais claro que as faixas dos canais */
+				QString("QFrame#somunGrupo { background: %1; border-radius: 6px; }").arg(SOMUN_LINE));
 		}
 		volume = new NomeLabel(this);
 		volume->setAlignment(Qt::AlignCenter);
@@ -1402,7 +1727,7 @@ public:
 		holder = new QWidget(area);
 		row = new QHBoxLayout(holder);
 		row->setContentsMargins(0, upright ? 8 : 0, 0, 0);
-		row->setSpacing(upright ? 18 : 6);
+		row->setSpacing(janela ? 6 : upright ? 18 : 6);
 		row->addStretch(1);
 		area->setWidget(holder);
 		if (upright && !janela) {

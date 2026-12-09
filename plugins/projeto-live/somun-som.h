@@ -83,5 +83,13 @@ std::string pl_som_tipo(struct obs_source *fonte);
 std::vector<std::pair<std::string, std::string>> pl_som_programas_abertos(void);
 bool pl_som_programa_adicionar(const char *janela, const char *nome);
 std::vector<std::string> pl_som_programas_nomes(void);
+
+/* 09/12, etapa 3: a cor do canal — "vozes", "instrumentos" ou "programa". Sem escolha dela, sugerida pelo tipo
+ * (e pelo nome, nos canais da placa). pl_som_cor_set com "" volta à sugerida. */
+std::string pl_som_cor(struct obs_source *fonte);
+bool pl_som_cor_escolhida(struct obs_source *fonte);
+void pl_som_cor_set(struct obs_source *fonte, const char *cor);
+/* o hex da cor ("#4C8DF6") */
+const char *pl_som_cor_hex(const std::string &cor);
 void pl_som_programa_remover(size_t i);
 #endif

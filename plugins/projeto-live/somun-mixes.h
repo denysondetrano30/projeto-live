@@ -115,4 +115,9 @@ struct obs_source *pl_mix_grupo_fonte(const char *id);
 std::vector<struct obs_source *> pl_mix_lista_fisicos(void);
 /* o bloco Programa: o som do computador (sempre) e os sons da prévia e do ar que não são físicos */
 std::vector<struct obs_source *> pl_mix_lista_programa(void);
+
+/* 09/12, pedido 08 etapa 3: solo (S) — só no FONE: com algum solo ligado, o fone ouve só os canais em solo; a
+ * transmissão nunca muda. Sem solo, cada canal volta ao fone que tinha. */
+bool pl_mix_solo(const char *uuid);
+void pl_mix_solo_set(const char *uuid, bool solo);
 #endif

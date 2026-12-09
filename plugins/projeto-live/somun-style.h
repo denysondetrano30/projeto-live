@@ -25,6 +25,10 @@ class QWidget;
 #define SOMUN_GRAY2 "#A8A8A8"
 #define SOMUN_WHITE "#FFFFFF"
 #define SOMUN_RED "#E5483B"
+/* 09/12, pedido 08 etapa 3: cor sugerida por tipo de canal ("Clara", escolhida por ela) */
+#define SOMUN_COR_VOZES "#4C8DF6"
+#define SOMUN_COR_INSTRUMENTOS "#E8A33D"
+#define SOMUN_COR_PROGRAMA "#3FB59B"
 
 /* Carrega a Outfit que vem junto com o plugin (uma vez). Devolve o nome da família ("Outfit"), ou o
  * nome da fonte normal do sistema se o arquivo não estiver lá. */

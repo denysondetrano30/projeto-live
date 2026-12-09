@@ -33,6 +33,7 @@
 #include <cstring>
 #include <map>
 #include <mutex>
+#include <set>
 #include <string>
 
 namespace {
@@ -587,6 +588,35 @@ void carregar()
 	QTimer::singleShot(2500, static_cast<QWidget *>(obs_frontend_get_main_window()), []() { aplicarTudo(); });
 }
 
+std::set<std::string> solos;
+std::map<std::string, bool> foneAntesDoSolo; /* uuid -> o fone estava ligado antes do primeiro solo */
+
+void aplicarSolo()
+{
+	std::vector<obs_source_t *> canais = pl_mix_lista_fisicos();
+	for (obs_source_t *f : pl_mix_lista_programa()) {
+		canais.push_back(f);
+	}
+	for (obs_source_t *f : canais) {
+		std::string id = obs_source_get_uuid(f);
+		if (solos.empty()) {
+			auto it = foneAntesDoSolo.find(id);
+			if (it != foneAntesDoSolo.end()) {
+				obs_source_set_monitoring_enabled(f, it->second);
+			}
+		} else {
+			if (!foneAntesDoSolo.count(id)) {
+				foneAntesDoSolo[id] = obs_source_get_monitoring_enabled(f);
+			}
+			obs_source_set_monitoring_enabled(f, solos.count(id) > 0);
+		}
+		obs_source_release(f);
+	}
+	if (solos.empty()) {
+		foneAntesDoSolo.clear();
+	}
+}
+
 void evento(enum obs_frontend_event e, void *)
 {
 	if (e == OBS_FRONTEND_EVENT_FINISHED_LOADING) {
@@ -600,6 +630,11 @@ void evento(enum obs_frontend_event e, void *)
 		relogioMesa->start();
 		aplicarMesa();
 	} else if (e == OBS_FRONTEND_EVENT_EXIT) {
+		/* 09/12: sai com o fone de cada canal como era antes do solo */
+		if (!solos.empty()) {
+			solos.clear();
+			aplicarSolo();
+		}
 		salvar();
 		if (relogioMesa) {
 			relogioMesa->stop();
@@ -1122,4 +1157,24 @@ std::vector<obs_source_t *> pl_mix_lista_programa(void)
 		obs_source_release(previa);
 	}
 	return lista;
+}
+
+/* ---- 09/12, pedido 08 etapa 3: solo no fone ---- */
+
+bool pl_mix_solo(const char *uuid)
+{
+	return uuid && solos.count(uuid) > 0;
+}
+
+void pl_mix_solo_set(const char *uuid, bool solo)
+{
+	if (!uuid || !*uuid) {
+		return;
+	}
+	if (solo) {
+		solos.insert(uuid);
+	} else {
+		solos.erase(uuid);
+	}
+	aplicarSolo();
 }

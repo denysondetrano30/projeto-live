@@ -9,6 +9,7 @@
 
 #include "somun-som.h"
 #include "phone-source.h"
+#include "somun-style.h"
 
 #include <obs-frontend-api.h>
 #include <obs-module.h>
@@ -790,4 +791,80 @@ void pl_som_programa_remover(size_t i)
 		pl_som_canal_tirar(fonte);
 		obs_source_release(fonte);
 	}
+}
+
+/* ---- 09/12, pedido 08 etapa 3: a cor do canal ---- */
+
+std::string pl_som_cor(struct obs_source *fonte)
+{
+	if (!fonte) {
+		return "programa";
+	}
+	obs_data_t *priv = obs_source_get_private_settings(fonte);
+	std::string escolhida = priv ? obs_data_get_string(priv, "somun_cor") : "";
+	obs_data_release(priv);
+	if (!escolhida.empty()) {
+		return escolhida;
+	}
+	std::string tipo = pl_som_tipo(fonte);
+	if (tipo == "microfone") {
+		return "vozes";
+	}
+	if (tipo == "estereo") {
+		return "instrumentos";
+	}
+	if (tipo == "computador" || tipo == "programa") {
+		return "programa";
+	}
+	const char *id = obs_source_get_unversioned_id(fonte);
+	if (id && strcmp(id, PL_PHONE_SOURCE_ID) == 0) {
+		return "vozes";
+	}
+	if (id && (strcmp(id, ASIO_ID) == 0 || strcmp(id, "wasapi_input_capture") == 0)) {
+		/* canal da placa: pelo nome que ela deu */
+		std::string n;
+		for (const char *c = obs_source_get_name(fonte); c && *c; c++) {
+			n.push_back((char)tolower((unsigned char)*c));
+		}
+		static const char *vozes[] = {"voz",   "vocal", "pastor",  "pregador", "prega",
+					      "mic",   "back",  "ministr", "cantor",   "lider",
+					      "líder", "fala",  "palavra", "apresent"};
+		for (const char *v : vozes) {
+			if (n.find(v) != std::string::npos) {
+				return "vozes";
+			}
+		}
+		return id && strcmp(id, "wasapi_input_capture") == 0 ? "vozes" : "instrumentos";
+	}
+	return "programa";
+}
+
+bool pl_som_cor_escolhida(struct obs_source *fonte)
+{
+	obs_data_t *priv = fonte ? obs_source_get_private_settings(fonte) : nullptr;
+	bool sim = priv && *obs_data_get_string(priv, "somun_cor");
+	obs_data_release(priv);
+	return sim;
+}
+
+void pl_som_cor_set(struct obs_source *fonte, const char *cor)
+{
+	obs_data_t *priv = fonte ? obs_source_get_private_settings(fonte) : nullptr;
+	if (priv) {
+		obs_data_set_string(priv, "somun_cor", cor ? cor : "");
+		obs_data_release(priv);
+	}
+	pl_som_salvar();
+	obs_frontend_save();
+}
+
+const char *pl_som_cor_hex(const std::string &cor)
+{
+	if (cor == "vozes") {
+		return SOMUN_COR_VOZES;
+	}
+	if (cor == "instrumentos") {
+		return SOMUN_COR_INSTRUMENTOS;
+	}
+	return SOMUN_COR_PROGRAMA;
 }
