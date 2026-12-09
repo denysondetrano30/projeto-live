@@ -4612,7 +4612,16 @@ float obs_source_get_monitoring_volume(const obs_source_t *source)
 	return obs_source_valid(source, "obs_source_get_monitoring_volume") ? source->monitoring_volume : 0.0f;
 }
 
-/* somun (05/12): master Mesa / grupo — multiplica o volume da transmissão (não o do fone) */
+/* somun (09/12, pedido dela): o fone ouve a mistura como ela vai para a live — o fader do canal, o mudo e o
+ * master Mesa / grupo. (Antes era um volume próprio por canal no fone.) */
+float obs_source_somun_fone_gain(const obs_source_t *source)
+{
+	if (!source || !source->enabled || source->muted)
+		return 0.0f;
+	return source->volume * source->bus_volume;
+}
+
+/* somun (05/12): master Mesa / grupo — multiplica o volume da transmissão */
 void obs_source_set_bus_volume(obs_source_t *source, float volume)
 {
 	if (obs_source_valid(source, "obs_source_set_bus_volume")) {

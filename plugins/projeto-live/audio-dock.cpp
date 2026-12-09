@@ -904,49 +904,11 @@ public:
 			}
 			agrupar = menu.addAction(QString::fromUtf8(obs_module_text("Som.Agrupar")));
 		}
-		/* 09/12, etapa 3: na faixa, o volume do fone e a cor moram aqui */
+		/* 09/12, etapa 3: na faixa, a cor mora aqui */
 		std::vector<std::pair<QAction *, std::string>> cores;
 		if (janela && caixaFx) {
 			menu.addSeparator();
-			auto *foneCaixa = new QWidget(&menu);
-			auto *foneLinha = new QHBoxLayout(foneCaixa);
-			foneLinha->setContentsMargins(12, 4, 12, 4);
-			foneLinha->setSpacing(8);
-			foneLinha->addWidget(
-				new QLabel(QString::fromUtf8(obs_module_text("Som.Mix.FoneShort")), foneCaixa));
-			auto *nivel = new QSlider(Qt::Horizontal, foneCaixa);
-			nivel->setRange(0, 1000);
-			nivel->setMinimumWidth(140);
-			obs_source_t *alvo = obs_weak_source_get_source(source);
-			if (alvo) {
-				nivel->setValue(
-					obs_source_get_monitoring_enabled(alvo)
-						? std::max(1, (int)std::lround(
-								      volumeParaPosicao(
-									      obs_source_get_monitoring_volume(alvo)) *
-								      1000.0f))
-						: 0);
-			}
-			obs_source_release(alvo);
-			foneLinha->addWidget(nivel, 1);
-			connect(nivel, &QSlider::valueChanged, this, [this](int v) {
-				obs_source_t *target = obs_weak_source_get_source(source);
-				if (!target) {
-					return;
-				}
-				if (v > 0) {
-					obs_source_set_monitoring_volume(target, posicaoParaVolume((float)v / 1000.0f));
-				}
-				bool ligado = obs_source_get_monitoring_enabled(target);
-				obs_source_release(target);
-				if ((v > 0) != ligado) {
-					setListening(v > 0);
-				}
-				pl_som_salvar();
-			});
-			auto *foneAcao = new QWidgetAction(&menu);
-			foneAcao->setDefaultWidget(foneCaixa);
-			menu.addAction(foneAcao);
+			/* 09/12: o fone segue o fader (a mistura da live); não tem mais volume próprio por canal */
 			QMenu *corMenu = menu.addMenu(QString::fromUtf8(obs_module_text("Som.Cor")));
 			obs_source_t *t = obs_weak_source_get_source(source);
 			bool escolhida = pl_som_cor_escolhida(t);

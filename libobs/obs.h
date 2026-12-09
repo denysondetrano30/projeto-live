@@ -1400,6 +1400,8 @@ EXPORT bool obs_source_get_monitoring_enabled(const obs_source_t *source);
 /* somun (03/12): volume do canal no fone, separado do fader (1.0 = 0 dB), e volume geral do fone */
 EXPORT void obs_source_set_monitoring_volume(obs_source_t *source, float volume);
 EXPORT float obs_source_get_monitoring_volume(const obs_source_t *source);
+/* somun (09/12): o ganho do canal no fone = o mesmo da transmissão (fader, mudo, Mesa/grupo) */
+EXPORT float obs_source_somun_fone_gain(const obs_source_t *source);
 /* somun (05/12): master Mesa / grupo, multiplicado no volume da transmissão */
 EXPORT void obs_source_set_bus_volume(obs_source_t *source, float volume);
 EXPORT float obs_source_get_bus_volume(const obs_source_t *source);

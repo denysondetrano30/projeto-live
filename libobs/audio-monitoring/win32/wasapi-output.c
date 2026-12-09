@@ -287,8 +287,8 @@ static void on_audio_playback(void *param, obs_source_t *source, const struct au
 
 	struct audio_monitor *monitor = param;
 	uint8_t *resample_data[MAX_AV_PLANES];
-	/* somun (03/12): o fone tem volume próprio por canal e um volume geral */
-	float vol = source->monitoring_volume * obs->audio.monitoring_master_volume;
+	/* somun (09/12): o fone segue o fader do canal (a mistura da live) vezes o volume geral do fone */
+	float vol = obs_source_somun_fone_gain(source) * obs->audio.monitoring_master_volume;
 	uint32_t resample_frames;
 	uint64_t ts_offset;
 	bool success;

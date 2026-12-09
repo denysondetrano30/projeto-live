@@ -584,12 +584,11 @@ static void somun_bus_collect(obs_source_t *source, size_t channels, size_t samp
 			if (tx)
 				somun_bus_add(tx, source->audio_output_buf[0][0], AUDIO_OUTPUT_FRAMES, channels,
 					      start_point, frames, 1.0f);
-			if (fone && source->somun_pre)
-				somun_bus_add(fone, source->somun_pre, AUDIO_OUTPUT_FRAMES, channels, start_point,
-					      frames,
-					      source->monitoring_type == OBS_MONITORING_TYPE_NONE
-						      ? 0.0f
-						      : source->monitoring_volume);
+			/* somun (09/12): o fone do grupo soma o canal DEPOIS do fader, como a transmissão */
+			if (fone)
+				somun_bus_add(fone, source->audio_output_buf[0][0], AUDIO_OUTPUT_FRAMES, channels,
+					      start_point, frames,
+					      source->monitoring_type == OBS_MONITORING_TYPE_NONE ? 0.0f : 1.0f);
 		}
 	}
 

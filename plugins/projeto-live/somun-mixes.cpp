@@ -479,6 +479,10 @@ void aplicarMesa()
 				obs_source_set_name(s.tx, g.nome.c_str());
 			}
 			obs_source_set_bus_volume(s.tx, g.muda ? 0.0f : estado.mul * g.vol);
+			/* 09/12: o fone do grupo ouve como a live (fader e mudo do grupo, master Mesa) */
+			if (s.fone) {
+				obs_source_set_bus_volume(s.fone, g.muda ? 0.0f : estado.mul * g.vol);
+			}
 			for (const std::string &c : g.canais) {
 				estado.doGrupo[c] = &s;
 			}
