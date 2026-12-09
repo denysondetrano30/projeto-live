@@ -421,11 +421,16 @@ void aplicarTudo()
 	pl_mix_fone_set(fone);
 	if (pelaPlaca && !placaDriver.empty()) {
 		obs_set_audio_monitoring_device("somun", PL_FONE_SEM_WINDOWS);
-		if (!aplicarPlaca(placaDriver, placaPar)) {
-			/* a placa pode ainda estar abrindo: tenta de novo daqui a pouco */
-			QTimer::singleShot(4000, static_cast<QWidget *>(obs_frontend_get_main_window()),
-					   []() { aplicarPlaca(placaDriver, placaPar); });
-		}
+		aplicarPlaca(placaDriver, placaPar);
+		/* 09/12 (ela: "preciso abrir a aba e clicar de novo para ouvir"): ao abrir o live, a placa, os canais
+		 * dela e o asio-output-ui ligam quase juntos e o fone podia ficar ligado mas mudo. Religa sozinho
+		 * depois que tudo assentou, igual a escolher de novo na lista. */
+		QTimer::singleShot(6000, static_cast<QWidget *>(obs_frontend_get_main_window()), []() {
+			if (pelaPlaca && !placaDriver.empty()) {
+				blog(LOG_INFO, "[somun mixes] fone pela placa: religando depois de abrir");
+				aplicarPlaca(placaDriver, placaPar);
+			}
+		});
 	} else if (!windowsId.empty()) {
 		obs_set_audio_monitoring_device(windowsNome.c_str(), windowsId.c_str());
 	}
