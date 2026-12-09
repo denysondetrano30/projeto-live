@@ -443,7 +443,7 @@ public:
 		slider->setPageStep(50);
 		slider->setFocusPolicy(Qt::NoFocus);
 		volume = new QLabel(this);
-		volume->setStyleSheet("color: #8d8d98;");
+		volume->setStyleSheet("color: #8C8C8C;");
 		volume->setMinimumWidth(52);
 		volume->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
 		faderRow->addWidget(slider, 1);
@@ -482,7 +482,7 @@ public:
 		outer->addWidget(meter);
 
 		tag = new QLabel(this);
-		tag->setStyleSheet("color: #8d8d98;");
+		tag->setStyleSheet("color: #8C8C8C;");
 		outer->addWidget(tag);
 
 		/* Só nos sons globais: este som toca na cena que está no ar? */

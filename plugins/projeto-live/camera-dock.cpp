@@ -1272,7 +1272,7 @@ public:
 		setObjectName("plAddCard");
 		setCursor(Qt::PointingHandCursor);
 		setToolTip(msg("Entries.New"));
-		setStyleSheet("QFrame#plAddCard { border: 2px dashed #4a4a55; border-radius: 6px; }");
+		setStyleSheet("QFrame#plAddCard { border: 2px dashed #4A4A4A; border-radius: 6px; }");
 		auto *layout = new QVBoxLayout(this);
 		auto *label = new QLabel(msg("Entries.AddCard"), this);
 		label->setAlignment(Qt::AlignCenter);

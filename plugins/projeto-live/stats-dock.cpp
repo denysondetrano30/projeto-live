@@ -292,7 +292,7 @@ private:
 
 		/* A transmissão é a nossa lista de destinos (parte G): parada, só "Fora do ar". */
 		if (!pl_multistream_active()) {
-			item(used++)->set(QString::fromUtf8(obs_module_text("Stats.Offline")), "#6d6d78");
+			item(used++)->set(QString::fromUtf8(obs_module_text("Stats.Offline")), "#6E6E6E");
 		}
 
 		size_t count = pl_multistream_count();
@@ -323,7 +323,7 @@ private:
 			 */
 			QString name = QString::fromUtf8(info.name);
 			QString text = name;
-			const char *color = "#6d6d78";
+			const char *color = "#6E6E6E";
 			bool hollow = false;
 			const char *textColor = nullptr;
 			QString tip;
@@ -748,8 +748,7 @@ private:
 				seconds = (uint64_t)obs_output_get_total_frames(output) * ovi.fps_den / ovi.fps_num;
 			}
 			obs_output_release(output);
-			const char *key = pl_record_paused() ? "Transmission.RecordPaused"
-									  : "Transmission.Recording";
+			const char *key = pl_record_paused() ? "Transmission.RecordPaused" : "Transmission.Recording";
 			recordLine->set(QString::fromUtf8(obs_module_text(key)), clock(seconds), nullptr, false,
 					nullptr, nullptr);
 		} else {

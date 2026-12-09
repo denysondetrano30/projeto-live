@@ -341,7 +341,8 @@ void pl_entry_transition_menu(QMenu *menu, obs_source_t *scene)
 		QAction *action = sub->addAction(label);
 		action->setCheckable(true);
 		action->setChecked(name == chosen);
-		QObject::connect(action, &QAction::triggered, sub, [weak, name]() { setEntryTransition(weak.get(), name); });
+		QObject::connect(action, &QAction::triggered, sub,
+				 [weak, name]() { setEntryTransition(weak.get(), name); });
 	};
 	addChoice(text("Transitions.EntryDefault"), QString());
 	for (const TransitionInfo &each : listTransitions()) {
@@ -355,7 +356,8 @@ void pl_entry_transition_menu(QMenu *menu, obs_source_t *scene)
 	spin->setSuffix(" ms");
 	spin->setPrefix(text("Transitions.EntryDuration"));
 	spin->setValue(ms);
-	QObject::connect(spin, &QSpinBox::valueChanged, sub, [weak](int value) { setEntryDuration(weak.get(), value); });
+	QObject::connect(spin, &QSpinBox::valueChanged, sub,
+			 [weak](int value) { setEntryDuration(weak.get(), value); });
 	auto *spinAction = new QWidgetAction(sub);
 	spinAction->setDefaultWidget(spin);
 	sub->addAction(spinAction);

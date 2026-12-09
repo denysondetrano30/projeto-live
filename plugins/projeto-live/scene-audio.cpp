@@ -367,8 +367,8 @@ void pl_scene_audio_load(void)
 		return;
 	}
 	obs_frontend_add_event_callback(frontendEvent, nullptr);
-	obs_frontend_add_tools_menu_item(obs_module_text("SceneAudio.Window"),
-					 [](void *) { pl_scene_audio_show_window(); }, nullptr);
+	obs_frontend_add_tools_menu_item(
+		obs_module_text("SceneAudio.Window"), [](void *) { pl_scene_audio_show_window(); }, nullptr);
 	loaded = true;
 }
 

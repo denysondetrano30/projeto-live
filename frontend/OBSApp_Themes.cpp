@@ -1084,6 +1084,13 @@ bool OBSApp::InitTheme()
 
 	QString themeName = config_get_string(userConfig, "Appearance", "Theme");
 
+	/* somun (09/12): o live tem a cara do somun sempre — preto e chumbo, sem o azul do Yami. Qualquer
+	 * variante do Yami (a padrão do OBS inclusive) vira a do somun. */
+	if (themeName.isEmpty() || themeName.startsWith("com.obsproject.Yami")) {
+		themeName = "com.somun.Yami.Somun";
+		config_set_string(userConfig, "Appearance", "Theme", "com.somun.Yami.Somun");
+	}
+
 	if (themeName.isEmpty() || !GetTheme(themeName)) {
 		if (!themeName.isEmpty()) {
 			blog(LOG_WARNING,

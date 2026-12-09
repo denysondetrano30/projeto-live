@@ -336,8 +336,10 @@ private:
 			obs_property_t *servers = props ? obs_properties_get(props, "server") : nullptr;
 			for (size_t i = 0; servers && i < obs_property_list_item_count(servers); i++) {
 				QString url = QString::fromUtf8(obs_property_list_item_string(servers, i));
-				if (url.startsWith(QStringLiteral("rtmp://")) || url.startsWith(QStringLiteral("rtmps://"))) {
-					serverList->addItem(QString::fromUtf8(obs_property_list_item_name(servers, i)), url);
+				if (url.startsWith(QStringLiteral("rtmp://")) ||
+				    url.startsWith(QStringLiteral("rtmps://"))) {
+					serverList->addItem(QString::fromUtf8(obs_property_list_item_name(servers, i)),
+							    url);
 				}
 			}
 			obs_data_release(settings);
@@ -647,7 +649,8 @@ std::vector<EncoderChoice> encoderChoices()
 	const char *nvenc[] = {"obs_nvenc_h264_tex", "jim_nvenc", "ffmpeg_nvenc"};
 	for (const char *id : nvenc) {
 		if (encoderAvailable(id)) {
-			list.push_back({moduleText("Out.EncoderNvidia"), QStringLiteral("nvenc"), QString::fromUtf8(id)});
+			list.push_back(
+				{moduleText("Out.EncoderNvidia"), QStringLiteral("nvenc"), QString::fromUtf8(id)});
 			break;
 		}
 	}
@@ -656,7 +659,8 @@ std::vector<EncoderChoice> encoderChoices()
 		list.push_back({moduleText("Out.EncoderIntel"), QStringLiteral("qsv"), QString::fromUtf8(qsv)});
 	}
 	if (encoderAvailable("h264_texture_amf")) {
-		list.push_back({moduleText("Out.EncoderAmd"), QStringLiteral("amd"), QStringLiteral("h264_texture_amf")});
+		list.push_back(
+			{moduleText("Out.EncoderAmd"), QStringLiteral("amd"), QStringLiteral("h264_texture_amf")});
 	}
 	return list;
 }
@@ -732,7 +736,8 @@ OutSettings readOut()
 		obs_data_release(json);
 		int track = (int)config_get_int(profile, "AdvOut", "TrackIndex");
 		track = track < 1 || track > 6 ? 1 : track;
-		out.audio = (int)config_get_int(profile, "AdvOut", QStringLiteral("Track%1Bitrate").arg(track).toUtf8().constData());
+		out.audio = (int)config_get_int(profile, "AdvOut",
+						QStringLiteral("Track%1Bitrate").arg(track).toUtf8().constData());
 		const char *recEncoder = config_get_string(profile, "AdvOut", "RecEncoder");
 		if (!recEncoder || !*recEncoder || strcmp(recEncoder, "none") == 0) {
 			out.recQuality = 0;
@@ -746,7 +751,8 @@ OutSettings readOut()
 	} else {
 		QString simple = QString::fromUtf8(config_get_string(profile, "SimpleOutput", "StreamEncoder"));
 		for (const EncoderChoice &e : encoderChoices()) {
-			if (e.simple == simple || (simple == QStringLiteral("x264_lowcpu") && e.simple == QStringLiteral("x264"))) {
+			if (e.simple == simple ||
+			    (simple == QStringLiteral("x264_lowcpu") && e.simple == QStringLiteral("x264"))) {
 				out.encoderId = e.id;
 			}
 		}
@@ -786,7 +792,8 @@ void writeOut(const OutSettings &out)
 		QString oldId = QString::fromUtf8(config_get_string(profile, "AdvOut", "Encoder"));
 		config_set_string(profile, "AdvOut", "Encoder", id.constData());
 		/* Trocou de codificador: as opções antigas não servem para o novo. */
-		obs_data_t *json = oldId == out.encoderId ? loadJson(profileFile("streamEncoder.json")) : obs_data_create();
+		obs_data_t *json = oldId == out.encoderId ? loadJson(profileFile("streamEncoder.json"))
+							  : obs_data_create();
 		obs_data_set_int(json, "bitrate", out.kbps);
 		if (!*obs_data_get_string(json, "rate_control")) {
 			obs_data_set_string(json, "rate_control", "CBR");
@@ -798,7 +805,8 @@ void writeOut(const OutSettings &out)
 		obs_data_release(json);
 		int track = (int)config_get_int(profile, "AdvOut", "TrackIndex");
 		track = track < 1 || track > 6 ? 1 : track;
-		config_set_int(profile, "AdvOut", QStringLiteral("Track%1Bitrate").arg(track).toUtf8().constData(), out.audio);
+		config_set_int(profile, "AdvOut", QStringLiteral("Track%1Bitrate").arg(track).toUtf8().constData(),
+			       out.audio);
 
 		if (out.recQuality == 0) {
 			config_set_string(profile, "AdvOut", "RecEncoder", "none");
@@ -807,11 +815,14 @@ void writeOut(const OutSettings &out)
 			config_set_string(profile, "AdvOut", "RecEncoder", id.constData());
 			obs_data_t *rec = obs_data_create();
 			obs_data_set_string(rec, "rate_control", "CBR");
-			obs_data_set_int(rec, "bitrate", out.recQuality == 2 ? 40000 : std::min(std::max(out.kbps * 5 / 2, 15000), 25000));
+			obs_data_set_int(rec, "bitrate",
+					 out.recQuality == 2 ? 40000
+							     : std::min(std::max(out.kbps * 5 / 2, 15000), 25000));
 			if (!key.isEmpty() && !out.preset.isEmpty()) {
 				obs_data_set_string(rec, key.toUtf8().constData(), out.preset.toUtf8().constData());
 			}
-			obs_data_save_json_safe(rec, profileFile("recordEncoder.json").toUtf8().constData(), "tmp", "bak");
+			obs_data_save_json_safe(rec, profileFile("recordEncoder.json").toUtf8().constData(), "tmp",
+						"bak");
 			obs_data_release(rec);
 		}
 		config_set_string(profile, "AdvOut", "RecFilePath", out.recPath.toUtf8().constData());
@@ -827,7 +838,8 @@ void writeOut(const OutSettings &out)
 		config_set_string(profile, "SimpleOutput", "StreamEncoder", simpleName.constData());
 		config_set_int(profile, "SimpleOutput", "VBitrate", out.kbps);
 		if (!out.preset.isEmpty() && (simple == QStringLiteral("x264") || simple == QStringLiteral("nvenc"))) {
-			config_set_string(profile, "SimpleOutput", simple == QStringLiteral("nvenc") ? "NVENCPreset2" : "Preset",
+			config_set_string(profile, "SimpleOutput",
+					  simple == QStringLiteral("nvenc") ? "NVENCPreset2" : "Preset",
 					  out.preset.toUtf8().constData());
 		}
 		config_set_int(profile, "SimpleOutput", "ABitrate", out.audio);
@@ -867,7 +879,9 @@ public:
 		qualityGroup = new QButtonGroup(this);
 		const char *names[3] = {"Out.Light", "Out.Good", "Out.High"};
 		for (int i = 0; i < 3; i++) {
-			auto *b = segment(moduleText(names[i]) + QStringLiteral("\n") + QString::number(QUALITY_KBPS[i] / 1000) + QStringLiteral(" Mb/s"), i, 3);
+			auto *b = segment(moduleText(names[i]) + QStringLiteral("\n") +
+						  QString::number(QUALITY_KBPS[i] / 1000) + QStringLiteral(" Mb/s"),
+					  i, 3);
 			qualityGroup->addButton(b, i);
 			row->addWidget(b, 1);
 		}
@@ -920,9 +934,8 @@ public:
 		});
 		fillPresets(out.preset);
 
-		connect(qualityGroup, &QButtonGroup::idClicked, this, [this](int i) {
-			bitrate->setValue(QUALITY_KBPS[i]);
-		});
+		connect(qualityGroup, &QButtonGroup::idClicked, this,
+			[this](int i) { bitrate->setValue(QUALITY_KBPS[i]); });
 		connect(bitrate, &QSpinBox::valueChanged, this, [this](int) {
 			showQuality();
 			changed();
@@ -944,9 +957,12 @@ public:
 		auto *recRow = new QHBoxLayout();
 		recRow->setSpacing(0);
 		recGroup = new QButtonGroup(this);
-		const char *recNames[3][2] = {{"Out.RecSame", "Out.RecSameHint"}, {"Out.RecHigh", "Out.RecHighHint"}, {"Out.RecMax", "Out.RecMaxHint"}};
+		const char *recNames[3][2] = {{"Out.RecSame", "Out.RecSameHint"},
+					      {"Out.RecHigh", "Out.RecHighHint"},
+					      {"Out.RecMax", "Out.RecMaxHint"}};
 		for (int i = 0; i < 3; i++) {
-			auto *b = segment(moduleText(recNames[i][0]) + QStringLiteral("\n") + moduleText(recNames[i][1]), i, 3);
+			auto *b = segment(
+				moduleText(recNames[i][0]) + QStringLiteral("\n") + moduleText(recNames[i][1]), i, 3);
 			recGroup->addButton(b, i);
 			recRow->addWidget(b, 1);
 		}
@@ -992,9 +1008,8 @@ public:
 				changed();
 			}
 		});
-		connect(open, &QPushButton::clicked, this, [this]() {
-			QDesktopServices::openUrl(QUrl::fromLocalFile(out.recPath));
-		});
+		connect(open, &QPushButton::clicked, this,
+			[this]() { QDesktopServices::openUrl(QUrl::fromLocalFile(out.recPath)); });
 		connect(format, &QComboBox::currentIndexChanged, this, [this](int) { changed(); });
 		connect(vertical, &QCheckBox::toggled, this, [this](bool) { changed(); });
 		connect(fix, &QPushButton::clicked, this, []() {
@@ -1054,7 +1069,8 @@ private:
 		if (!p) {
 			return fallback;
 		}
-		return config_has_user_value(p, section, key) || !fallback ? config_get_bool(p, section, key) : fallback;
+		return config_has_user_value(p, section, key) || !fallback ? config_get_bool(p, section, key)
+									   : fallback;
 	}
 
 	static int profileInt(const char *section, const char *key, int fallback)
@@ -1101,7 +1117,8 @@ private:
 		return spin;
 	}
 
-	QLineEdit *extraText(QFormLayout *form, QWidget *parent, const char *section, const char *key, const char *title)
+	QLineEdit *extraText(QFormLayout *form, QWidget *parent, const char *section, const char *key,
+			     const char *title)
 	{
 		config_t *p = obs_frontend_get_profile_config();
 		const char *raw = p ? config_get_string(p, section, key) : nullptr;
@@ -1116,8 +1133,8 @@ private:
 		return edit;
 	}
 
-	QComboBox *extraChoice(QFormLayout *form, QWidget *parent, const char *section, const char *key, const char *title,
-			       const std::vector<std::pair<QString, QString>> &items)
+	QComboBox *extraChoice(QFormLayout *form, QWidget *parent, const char *section, const char *key,
+			       const char *title, const std::vector<std::pair<QString, QString>> &items)
 	{
 		config_t *p = obs_frontend_get_profile_config();
 		const char *raw = p ? config_get_string(p, section, key) : nullptr;
@@ -1136,7 +1153,8 @@ private:
 		connect(combo, &QComboBox::currentIndexChanged, this, [this](int) { changed(); });
 		extraSaves.push_back([combo, section, key]() {
 			if (config_t *c = obs_frontend_get_profile_config()) {
-				config_set_string(c, section, key, combo->currentData().toString().toUtf8().constData());
+				config_set_string(c, section, key,
+						  combo->currentData().toString().toUtf8().constData());
 			}
 		});
 		return combo;
@@ -1154,7 +1172,8 @@ private:
 	QLabel *extraTitle(QFormLayout *form, QWidget *parent, const char *text)
 	{
 		auto *label = new QLabel(moduleText(text), parent);
-		label->setStyleSheet(QStringLiteral("color: #8C8C8C; font-size: 11px; letter-spacing: 1px; padding-top: 8px;"));
+		label->setStyleSheet(
+			QStringLiteral("color: #8C8C8C; font-size: 11px; letter-spacing: 1px; padding-top: 8px;"));
 		form->addRow(label);
 		return label;
 	}
@@ -1174,7 +1193,8 @@ private:
 		extraInt(form, parent, "SomunOut", "MaxRetries", "Out.MaxRetries", 1, 10000, QString(), 20);
 
 		extraTitle(form, parent, "Out.NetworkTitle");
-		std::vector<std::pair<QString, QString>> addresses = {{moduleText("Out.BindDefault"), QStringLiteral("default")}};
+		std::vector<std::pair<QString, QString>> addresses = {
+			{moduleText("Out.BindDefault"), QStringLiteral("default")}};
 		obs_properties_t *props = obs_get_output_properties("rtmp_output");
 		obs_property_t *bind = props ? obs_properties_get(props, "bind_ip") : nullptr;
 		for (size_t i = 0; bind && i < obs_property_list_item_count(bind); i++) {
@@ -1233,7 +1253,8 @@ private:
 		extraTitle(form, box, "Out.FilesTitle");
 		extraText(form, box, "Output", "FilenameFormatting", "Out.FileName");
 		extraHint(form, box, "Out.FileNameHint");
-		extraBool(form, box, section, advancedMode ? "RecFileNameWithoutSpace" : "FileNameWithoutSpace", "Out.NoSpace");
+		extraBool(form, box, section, advancedMode ? "RecFileNameWithoutSpace" : "FileNameWithoutSpace",
+			  "Out.NoSpace");
 		extraBool(form, box, "Output", "OverwriteIfExists", "Out.Overwrite");
 
 		/* Faixas de som da gravação (RecTracks: um bit por faixa). */
@@ -1390,8 +1411,9 @@ private:
 		QCheckBox *on = rescaleOn;
 		extraSaves.push_back([on, filter]() {
 			if (config_t *c = obs_frontend_get_profile_config()) {
-				int value = on->isChecked() ? (filter != OBS_SCALE_DISABLE ? filter : (int)OBS_SCALE_BICUBIC)
-							    : (int)OBS_SCALE_DISABLE;
+				int value = on->isChecked()
+						    ? (filter != OBS_SCALE_DISABLE ? filter : (int)OBS_SCALE_BICUBIC)
+						    : (int)OBS_SCALE_DISABLE;
 				config_set_int(c, "AdvOut", "RecRescaleFilter", value);
 			}
 		});
@@ -1466,7 +1488,7 @@ private:
 		ffForm->addRow(moduleText("Out.Folder"), pathRow);
 		connect(pick, &QPushButton::clicked, this, [this, pathEdit]() {
 			QString dir = QFileDialog::getExistingDirectory(this, moduleText("Out.Folder"),
-								      QDir::fromNativeSeparators(pathEdit->text()));
+									QDir::fromNativeSeparators(pathEdit->text()));
 			if (!dir.isEmpty()) {
 				pathEdit->setText(QDir::toNativeSeparators(dir));
 				changed();
@@ -1538,7 +1560,8 @@ private:
 			       {QStringLiteral("AV1 (libsvtav1)"), QStringLiteral("libsvtav1")},
 			       {QStringLiteral("ProRes (prores_ks)"), QStringLiteral("prores_ks")},
 			       {QStringLiteral("MPEG-4 (mpeg4)"), QStringLiteral("mpeg4")}});
-		extraInt(ffForm, ff, "AdvOut", "FFVBitrate", "Out.FFVBitrate", 0, 1000000, QStringLiteral(" kb/s"), 6000);
+		extraInt(ffForm, ff, "AdvOut", "FFVBitrate", "Out.FFVBitrate", 0, 1000000, QStringLiteral(" kb/s"),
+			 6000);
 		extraInt(ffForm, ff, "AdvOut", "FFVGOPSize", "Out.FFGop", 0, 1000000, QString(), 250);
 		extraText(ffForm, ff, "AdvOut", "FFVCustom", "Out.FFVCustom");
 		extraBool(ffForm, ff, "AdvOut", "FFRescale", "Out.FFRescale");
@@ -1567,12 +1590,16 @@ private:
 		auto *b = new QPushButton(text, this);
 		b->setCheckable(true);
 		b->setMinimumHeight(46);
-		QString corners = index == 0 ? QStringLiteral("border-top-left-radius:8px;border-bottom-left-radius:8px;")
-				  : index == count - 1 ? QStringLiteral("border-top-right-radius:8px;border-bottom-right-radius:8px;")
-						       : QString();
-		b->setStyleSheet(QStringLiteral("QPushButton{background:#232323;color:#F2F2F2;border:1px solid #3A3A3A;border-radius:0;%1padding:4px 6px;}"
-						"QPushButton:checked{background:#FFFFFF;color:#141414;}")
-					 .arg(corners));
+		QString corners =
+			index == 0 ? QStringLiteral("border-top-left-radius:8px;border-bottom-left-radius:8px;")
+			: index == count - 1
+				? QStringLiteral("border-top-right-radius:8px;border-bottom-right-radius:8px;")
+				: QString();
+		b->setStyleSheet(
+			QStringLiteral(
+				"QPushButton{background:#232323;color:#F2F2F2;border:1px solid #3A3A3A;border-radius:0;%1padding:4px 6px;}"
+				"QPushButton:checked{background:#FFFFFF;color:#141414;}")
+				.arg(corners));
 		return b;
 	}
 
@@ -1881,9 +1908,9 @@ private:
 			}
 			QString text = rowText(dests[index], state);
 			/* Fora do formato escolhido no topo (30/11): cinza, não liga no Transmitir. */
-			QBrush brush = red ? QBrush(QColor(SOMUN_RED))
-				    : !pl_multistream_dest_in_format(&dests[index]) ? QBrush(QColor("#8C8C8C"))
-										   : QBrush();
+			QBrush brush = red                                             ? QBrush(QColor(SOMUN_RED))
+				       : !pl_multistream_dest_in_format(&dests[index]) ? QBrush(QColor("#8C8C8C"))
+										       : QBrush();
 			if (item->text() != text || item->foreground() != brush) {
 				QSignalBlocker block(view);
 				item->setText(text);
@@ -2206,8 +2233,9 @@ public:
 		stopButton = new QPushButton(moduleText("Check.Stop"), this);
 		again = new QPushButton(moduleText("Check.Again"), this);
 		use = new QPushButton(this);
-		use->setStyleSheet(QStringLiteral("QPushButton{background:#FFFFFF;color:#141414;border:1px solid #FFFFFF;"
-						  "border-radius:6px;padding:5px 14px;font-weight:600;}"));
+		use->setStyleSheet(
+			QStringLiteral("QPushButton{background:#FFFFFF;color:#141414;border:1px solid #FFFFFF;"
+				       "border-radius:6px;padding:5px 14px;font-weight:600;}"));
 		for (QPushButton *b : {stopButton, again, use}) {
 			buttons->addWidget(b);
 		}
@@ -2253,7 +2281,8 @@ public:
 		number->setText(bigNumber(0.0));
 		bar->setValue(0);
 		bar->show();
-		sentence->setText(QStringLiteral("<span style='color:#8C8C8C'>%1</span>").arg(moduleText("Check.Measuring")));
+		sentence->setText(
+			QStringLiteral("<span style='color:#8C8C8C'>%1</span>").arg(moduleText("Check.Measuring")));
 		levelsBox->hide();
 		current->hide();
 		again->hide();
@@ -2281,10 +2310,11 @@ private:
 
 	static QString bigNumber(double mbps)
 	{
-		QString value = mbps <= 0.0 ? QStringLiteral("—")
-			      : mbps >= 10.0 ? QString::number((int)std::lround(mbps))
-					     : QString::number(mbps, 'f', 1).replace('.', ',');
-		return value + QStringLiteral(" <span style='font-size:14px; font-weight:400; color:#A8A8A8'>Mb/s</span>");
+		QString value = mbps <= 0.0    ? QStringLiteral("—")
+				: mbps >= 10.0 ? QString::number((int)std::lround(mbps))
+					       : QString::number(mbps, 'f', 1).replace('.', ',');
+		return value +
+		       QStringLiteral(" <span style='font-size:14px; font-weight:400; color:#A8A8A8'>Mb/s</span>");
 	}
 
 	static QString levelName(int i)
@@ -2344,15 +2374,17 @@ private:
 			if (i == best) {
 				below += QStringLiteral(" · ") + moduleText("Check.LevelBest");
 			}
-			levels[i]->setText(QStringLiteral("%1<br><span style='font-size:20px; font-weight:600; color:%2'>%3</span>"
-							  "<br><span style='color:#8C8C8C; font-size:11px'>%4</span>")
-						   .arg(levelName(i), ok ? QStringLiteral("#F2F2F2") : QString(SOMUN_RED))
-						   .arg(many)
-						   .arg(below));
+			levels[i]->setText(
+				QStringLiteral("%1<br><span style='font-size:20px; font-weight:600; color:%2'>%3</span>"
+					       "<br><span style='color:#8C8C8C; font-size:11px'>%4</span>")
+					.arg(levelName(i), ok ? QStringLiteral("#F2F2F2") : QString(SOMUN_RED))
+					.arg(many)
+					.arg(below));
 			levels[i]->setTextFormat(Qt::RichText);
 			levels[i]->setMinimumHeight(72);
-			levels[i]->setStyleSheet(QStringLiteral("border:1px solid %1; border-radius:6px;")
-							 .arg(i == best ? QStringLiteral("#FFFFFF") : QStringLiteral("#3A3A3A")));
+			levels[i]->setStyleSheet(
+				QStringLiteral("border:1px solid %1; border-radius:6px;")
+					.arg(i == best ? QStringLiteral("#FFFFFF") : QStringLiteral("#3A3A3A")));
 		}
 		levelsBox->show();
 

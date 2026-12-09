@@ -1065,7 +1065,7 @@ public:
 	void refresh()
 	{
 		QString label;
-		QString color = "#9aa0a6";
+		QString color = "#A0A0A0";
 		if (!hub->loggedIn()) {
 			label = msg("Account.BadgeOut");
 		} else if (!hub->problem.isEmpty()) {
@@ -1147,7 +1147,7 @@ private:
 	{
 		auto *frame = new QFrame(this);
 		frame->setObjectName("plRecado");
-		frame->setStyleSheet("#plRecado { background: #1d1f24; border: 1px solid #3a3d44; border-radius: 8px; }"
+		frame->setStyleSheet("#plRecado { background: #1C1C1C; border: 1px solid #3A3A3A; border-radius: 8px; }"
 				     "#plRecado QLabel { background: transparent; color: #f1f3f4; }"
 				     "#plRecado QPushButton { padding: 3px 10px; }");
 		frame->setMinimumWidth(340);
