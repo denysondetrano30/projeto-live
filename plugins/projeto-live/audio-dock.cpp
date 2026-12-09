@@ -864,11 +864,13 @@ public:
 		if (upright && obs_source_get_monitoring_enabled(target)) {
 			value += QString::fromUtf8(" · ") + QString::fromUtf8(obs_module_text("Audio.ListenShort"));
 		}
-		/* 06/12 (decisão dela: mídia só soa no ar): o que está só na prévia não vai para a live nem
-		 * para o fone (o OBS só toca fontes ativas); o painel mostra isso em vez de um medidor mexendo. */
+		/* 06/12: o que está só na prévia não vai para a live. 09/12 (pedido 08): a mídia na prévia toca só no
+		 * fone, para conferir; o painel diz isso. Sem fone, nem medidor. */
 		bool soPrevia = !isGlobal && !obs_source_active(target);
+		bool previaNoFone = soPrevia && obs_source_get_monitoring_enabled(target);
 		if (soPrevia) {
-			value = QString::fromUtf8(obs_module_text("Audio.OnlyPreview"));
+			value = QString::fromUtf8(
+				obs_module_text(previaNoFone ? "Audio.OnlyPreviewPhone" : "Audio.OnlyPreview"));
 		}
 		if (volume->text() != value) {
 			volume->setText(value);
@@ -904,7 +906,7 @@ public:
 		}
 		obs_source_release(target);
 
-		meter->setPeak(soPrevia ? -60.0f : peakDb.load());
+		meter->setPeak(soPrevia && !previaNoFone ? -60.0f : peakDb.load());
 
 		if (isGlobal) {
 			obs_source_t *scene = obs_frontend_get_current_scene();
@@ -1029,7 +1031,7 @@ public:
 			QMenu menu(this);
 			QAction *muda = menu.addAction(QString::fromUtf8(obs_module_text("Audio.Mute")));
 			muda->setCheckable(true);
-			muda->setChecked(pl_mix_mesa_muda());
+			muda->setChecked(pl_central_esta_mudo(PL_MESA_ID));
 			QAction *ouvir = menu.addAction(QString::fromUtf8(obs_module_text("Som.MesaListen")));
 			menu.addSeparator();
 			QAction *abrir = menu.addAction(QString::fromUtf8(obs_module_text("Som.MesaOpen")));
@@ -1131,6 +1133,8 @@ public:
 		bool muda = pl_mix_mesa_muda();
 		float mul = pl_mix_mesa();
 		int recolhido = -1;
+		/* 09/12, pedido 08: vídeo com som no ar cala a Mesa (o texto diz por quê) */
+		bool pelaVideo = false;
 		if (grupo) {
 			PlGrupo g;
 			if (!pl_mix_grupo_achar(id.c_str(), g)) {
@@ -1143,6 +1147,10 @@ public:
 			if (name->text() != nome) {
 				name->setText(nome);
 			}
+		}
+		if (!grupo && pl_mix_mesa_calada_video()) {
+			pelaVideo = true;
+			muda = true;
 		}
 		int chave = contagem * 4 + recolhido + 1;
 		if (mostrouLegenda != chave) {
@@ -1166,7 +1174,14 @@ public:
 				syncing = false;
 			}
 		}
-		QString valor = muda ? QString::fromUtf8(obs_module_text("Audio.Muted")) : textoDb(mul);
+		QString valor = pelaVideo ? QString::fromUtf8(obs_module_text("Som.MesaVideo"))
+				: muda    ? QString::fromUtf8(obs_module_text("Audio.Muted"))
+					  : textoDb(mul);
+		if (!grupo && mostrouVideo != (int)pelaVideo) {
+			mostrouVideo = (int)pelaVideo;
+			name->setToolTip(
+				QString::fromUtf8(obs_module_text(pelaVideo ? "Som.MesaVideoTip" : "Som.MesaTip")));
+		}
 		if (volume->text() != valor) {
 			volume->setText(valor);
 		}
@@ -1303,6 +1318,7 @@ private:
 	QLabel *volume = nullptr;
 	bool syncing = false;
 	int mostrouMuda = -1;
+	int mostrouVideo = -1;
 };
 
 /* ------------------------------------------------------------------------- */

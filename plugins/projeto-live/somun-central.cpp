@@ -439,7 +439,16 @@ bool pl_central_mudo(const char *canal, bool mudo, const char *origem)
 {
 	if (ehMesa(canal)) {
 		ComOrigem com(origem);
-		pl_mix_mesa_muda_set(mudo);
+		/* 09/12, pedido 08: com vídeo no ar, calar/abrir mexe só enquanto ele está no ar (o mudo guardado
+		 * da Mesa fica como estava) */
+		if (pl_mix_mesa_video_no_ar()) {
+			if (!mudo && pl_mix_mesa_muda()) {
+				pl_mix_mesa_muda_set(false);
+			}
+			pl_mix_mesa_liberar_video(!mudo);
+		} else {
+			pl_mix_mesa_muda_set(mudo);
+		}
 		avisar("mudo", PL_MESA_ID, nomeDaMesa(), 0.0f, mudo, origemAtual);
 		return true;
 	}
@@ -463,7 +472,7 @@ bool pl_central_mudo(const char *canal, bool mudo, const char *origem)
 bool pl_central_alternar_mudo(const char *canal, const char *origem)
 {
 	if (ehMesa(canal)) {
-		return pl_central_mudo(canal, !pl_mix_mesa_muda(), origem);
+		return pl_central_mudo(canal, !pl_central_esta_mudo(canal), origem);
 	}
 	PlGrupo g;
 	if (ehGrupo(canal, g)) {
@@ -560,7 +569,7 @@ float pl_central_posicao(const char *canal)
 bool pl_central_esta_mudo(const char *canal)
 {
 	if (ehMesa(canal)) {
-		return pl_mix_mesa_muda();
+		return pl_mix_mesa_muda() || pl_mix_mesa_calada_video();
 	}
 	PlGrupo g;
 	if (ehGrupo(canal, g)) {

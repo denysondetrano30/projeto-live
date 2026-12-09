@@ -15,6 +15,7 @@
 #include "somun-mixes.h"
 #include "somun-som.h"
 #include "phone-source.h"
+#include "som-midia.h"
 
 #include <obs-frontend-api.h>
 #include <obs-module.h>
@@ -52,6 +53,10 @@ bool carregado = false;
 /* 05/12, pedido 07: o master Mesa */
 float mesa = 1.0f;
 bool mesaMuda = false;
+/* 09/12, pedido 08 etapa 1: vídeo no ar cala a Mesa */
+bool videoNoAr = false;
+bool liberadaVideo = false; /* ela abriu a Mesa à mão com o vídeo no ar */
+std::atomic<bool> reaplicarPedido{false};
 QTimer *relogioMesa = nullptr;
 /* 05/12, pedido 07 etapa 2: os grupos (a central pode chamar de outra thread: com trava) */
 std::mutex gruposMutex;
@@ -447,7 +452,18 @@ void aplicarMesa()
 			obs_source_set_somun_bus(f, s ? s->tx : nullptr, s ? s->fone : nullptr);
 		}
 	} estado;
-	estado.mul = mesaMuda ? 0.0f : mesa;
+	{
+		bool agora = pl_som_midia_video_no_ar();
+		if (agora != videoNoAr) {
+			videoNoAr = agora;
+			if (!agora) {
+				liberadaVideo = false; /* o vídeo saiu: na próxima vez cala de novo */
+			}
+			blog(LOG_INFO, "[projeto-live] Mesa: %s",
+			     agora ? "vídeo no ar, Mesa calada" : "vídeo saiu, Mesa volta");
+		}
+	}
+	estado.mul = mesaMuda || pl_mix_mesa_calada_video() ? 0.0f : mesa;
 	std::vector<std::string> vivos;
 	{
 		std::lock_guard<std::mutex> lock(gruposMutex);
@@ -789,6 +805,45 @@ void pl_mix_mesa_muda_set(bool muda)
 	mesaMuda = muda;
 	aplicarMesa();
 	salvar();
+}
+
+bool pl_mix_mesa_calada_video(void)
+{
+	return videoNoAr && !liberadaVideo;
+}
+
+bool pl_mix_mesa_video_no_ar(void)
+{
+	return videoNoAr;
+}
+
+void pl_mix_mesa_liberar_video(bool liberar)
+{
+	liberadaVideo = liberar;
+	aplicarMesa();
+}
+
+void pl_mix_mesa_reaplicar(void)
+{
+	/* vários pedidos juntos viram um só */
+	if (reaplicarPedido.exchange(true)) {
+		return;
+	}
+	QWidget *janela = static_cast<QWidget *>(obs_frontend_get_main_window());
+	if (!janela) {
+		reaplicarPedido = false;
+		return;
+	}
+	QMetaObject::invokeMethod(
+		janela,
+		[]() {
+			reaplicarPedido = false;
+			/* só com o live aberto e funcionando (o relógio do master para ao fechar) */
+			if (relogioMesa && relogioMesa->isActive()) {
+				aplicarMesa();
+			}
+		},
+		Qt::QueuedConnection);
 }
 
 /* ---- 05/12, pedido 07 etapa 2: grupos ---- */

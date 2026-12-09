@@ -16,6 +16,10 @@ extern "C" {
 void pl_som_midia_load(void);
 void pl_som_midia_unload(void);
 
+/* 09/12, pedido 08 etapa 1: tem vídeo com som tocando no ar agora? (vídeo = mídia com imagem; com som = chegou
+ * som dele no último segundo, não está mudo nem com o fader no zero). Só na thread da tela. */
+bool pl_som_midia_video_no_ar(void);
+
 #ifdef __cplusplus
 }
 #endif

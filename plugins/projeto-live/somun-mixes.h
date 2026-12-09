@@ -55,6 +55,14 @@ float pl_mix_mesa(void); /* multiplicador, 1.0 = 0 dB */
 void pl_mix_mesa_set(float mul);
 bool pl_mix_mesa_muda(void);
 void pl_mix_mesa_muda_set(bool muda);
+/* 09/12, pedido 08 etapa 1: vídeo com som no ar cala a Mesa (corte seco) e ela volta quando ele sai. Não fica
+ * guardado: é só enquanto o vídeo está no ar. */
+bool pl_mix_mesa_calada_video(void); /* calada agora por um vídeo */
+bool pl_mix_mesa_video_no_ar(void);  /* tem vídeo com som no ar (calando ou liberada à mão) */
+/* liberar = a Mesa volta mesmo com o vídeo no ar (até ele sair); false = calar de novo */
+void pl_mix_mesa_liberar_video(bool liberar);
+/* refaz já o master (de qualquer thread; roda na thread da tela) */
+void pl_mix_mesa_reaplicar(void);
 
 /* este som é físico (vai no master Mesa e na janela Som)? Canais globais menos o som do computador,
  * e o áudio dos celulares. O resto (Projeção, vídeos, som do computador) é do bloco Programa. */
