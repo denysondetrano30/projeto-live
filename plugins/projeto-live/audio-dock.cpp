@@ -1664,6 +1664,10 @@ public:
 			/* 03/12, etapa 3: na janela Som o fone se escolhe na mistura "Fone", à direita */
 			devices->hide();
 			all->hide();
+		} else if (upright) {
+			/* 09/12 (pedido dela): por onde o fone sai se escolhe num lugar só — na janela Som, embaixo do
+			 * fader Fone. O painel principal não mostra mais a escolha (ficava diferente da janela). */
+			devices->hide();
 		}
 		together = new QPushButton(QString::fromUtf8(obs_module_text("Audio.Together")), this);
 		together->setToolTip(QString::fromUtf8(obs_module_text("Audio.Together.Tip")));
