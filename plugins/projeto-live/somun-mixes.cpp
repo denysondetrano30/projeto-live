@@ -766,6 +766,10 @@ bool pl_mix_fone_saida_placa(const char *driver, int par)
 			windowsId = id;
 		}
 	}
+	/* 09/12 (ela: "escolho o fone e só ouço escolhendo de novo"): trocar o aparelho do fone refaz a mistura do
+	 * fone; a saída da placa ligada ANTES ficava presa na mistura velha, muda. Agora troca primeiro e liga
+	 * a placa depois (como já era ao abrir o live). */
+	obs_set_audio_monitoring_device("somun", PL_FONE_SEM_WINDOWS);
 	bool ok = aplicarPlaca(driver, par);
 	if (!ok) {
 		/* volta para o Windows, para ninguém ficar sem fone */
@@ -780,7 +784,6 @@ bool pl_mix_fone_saida_placa(const char *driver, int par)
 	pelaPlaca = true;
 	placaDriver = driver;
 	placaPar = par;
-	obs_set_audio_monitoring_device("somun", PL_FONE_SEM_WINDOWS);
 	salvar();
 	return true;
 }
