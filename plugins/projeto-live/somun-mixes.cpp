@@ -1026,8 +1026,9 @@ void pl_mix_grupo_recolher(const char *id, bool recolhido)
 bool pl_mix_eh_computador(struct obs_source *fonte)
 {
 	const char *id = fonte ? obs_source_get_unversioned_id(fonte) : nullptr;
+	/* 09/12, pedido 08: o som de um programa (Spotify etc.) também é "computador": fica no bloco Programa */
 	return id && (strcmp(id, "wasapi_output_capture") == 0 || strcmp(id, "coreaudio_output_capture") == 0 ||
-		      strcmp(id, "pulse_output_capture") == 0);
+		      strcmp(id, "pulse_output_capture") == 0 || strcmp(id, "wasapi_process_output_capture") == 0);
 }
 
 bool pl_mix_eh_fisico(struct obs_source *fonte, bool global)

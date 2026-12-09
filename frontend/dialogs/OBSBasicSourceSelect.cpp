@@ -508,6 +508,11 @@ void OBSBasicSourceSelect::rebuildSourceTypeList()
 		if ((caps & OBS_SOURCE_CAP_DISABLED) != 0) {
 			continue;
 		}
+		/* somun (09/12, pedido 08 etapa 2): o som entra só pelo "+ fonte de som" da janela Som. As fontes
+		 * antigas desses tipos continuam funcionando. */
+		if ((caps & OBS_SOURCE_AUDIO) != 0 && (caps & OBS_SOURCE_VIDEO) == 0) {
+			continue;
+		}
 
 		QListWidgetItem *newItem = new QListWidgetItem(ui->sourceTypeList);
 		newItem->setData(Qt::DisplayRole, name);

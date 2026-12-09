@@ -19,6 +19,9 @@
 #include <util/config-file.h>
 
 #include <QAbstractItemView>
+#include <QCheckBox>
+#include <QLineEdit>
+#include <QScrollArea>
 #include <QComboBox>
 #include <QDialog>
 #include <QPainter>
@@ -119,8 +122,9 @@ QString nomeDoCanal(int canal)
 	return numero == 1 ? msg("Settings.SoundMicName") : msg("Settings.SoundMicN").arg(numero);
 }
 
-/* põe o aparelho no canal (troca o da entrada que já existe ou cria uma), ou tira com dev vazio */
-void porAparelho(int canal, const QString &dev)
+/* põe o aparelho no canal (troca o da entrada que já existe ou cria uma), ou tira com dev vazio.
+ * 09/12: tipo ("microfone"/"estereo"/"computador") e nome para o canal novo. */
+void porAparelho(int canal, const QString &dev, const char *tipo = nullptr, const QString &nomeNovo = QString())
 {
 	const char *id = idDoCanal(canal);
 	obs_source_t *f = obs_get_output_source(canal);
@@ -134,7 +138,7 @@ void porAparelho(int canal, const QString &dev)
 		obs_source_update(f, s);
 		obs_data_release(s);
 	} else {
-		std::string base = nomeDoCanal(canal).toStdString();
+		std::string base = (nomeNovo.isEmpty() ? nomeDoCanal(canal) : nomeNovo).toStdString();
 		std::string nome = base;
 		for (int n = 2;; n++) {
 			obs_source_t *igual = obs_get_source_by_name(nome.c_str());
@@ -149,6 +153,7 @@ void porAparelho(int canal, const QString &dev)
 		obs_source_t *nova = obs_source_create(id, nome.c_str(), s, nullptr);
 		obs_data_release(s);
 		if (nova) {
+			pl_som_tipo_set(nova, tipo ? tipo : (ehComputador(canal) ? "computador" : "microfone"));
 			obs_set_output_source(canal, nova);
 			obs_source_release(nova);
 		}
@@ -168,6 +173,190 @@ int canalLivre(bool computador)
 		}
 	}
 	return -1;
+}
+
+/* ---- 09/12, pedido 08 etapa 2: os canais da placa (ela marca os que usa e junta pares em estéreo) ---- */
+
+class DialogoCanais : public QDialog {
+public:
+	DialogoCanais(QWidget *parent, const QString &driver) : QDialog(parent), driver(driver)
+	{
+		char curto[128];
+		pl_som_nome_curto(driver.toUtf8().constData(), curto, sizeof(curto));
+		setWindowTitle(msg("Som.ChannelsTitle").arg(QString::fromUtf8(curto)));
+		setStyleSheet(QString("QDialog { background: %1; }").arg(SOMUN_PANEL));
+		resize(460, 560);
+		auto *col = new QVBoxLayout(this);
+		col->setContentsMargins(16, 14, 16, 14);
+		col->setSpacing(10);
+		auto *dica = new QLabel(msg("Som.ChannelsHint"), this);
+		dica->setWordWrap(true);
+		dica->setStyleSheet(QString("color: %1;").arg(SOMUN_GRAY));
+		col->addWidget(dica);
+
+		auto *area = new QScrollArea(this);
+		area->setWidgetResizable(true);
+		area->setFrameShape(QFrame::NoFrame);
+		auto *dentro = new QWidget(area);
+		lista = new QVBoxLayout(dentro);
+		lista->setContentsMargins(0, 0, 0, 0);
+		lista->setSpacing(4);
+		area->setWidget(dentro);
+		col->addWidget(area, 1);
+
+		std::vector<std::string> entradas = pl_som_placa_entradas(driver.toUtf8().constData());
+		std::vector<PlSomCanal> atuais = pl_som_placa_canais(driver.toUtf8().constData());
+		for (size_t i = 0; i < entradas.size(); i++) {
+			Linha l;
+			l.caixa = new QWidget(dentro);
+			auto *h = new QHBoxLayout(l.caixa);
+			h->setContentsMargins(0, 0, 0, 0);
+			h->setSpacing(8);
+			l.usar = new QCheckBox(l.caixa);
+			h->addWidget(l.usar);
+			l.numero = new QLabel(l.caixa);
+			l.numero->setFixedWidth(44);
+			l.numero->setStyleSheet("font-weight: 600;");
+			h->addWidget(l.numero);
+			l.nome = new QLineEdit(l.caixa);
+			l.nome->setPlaceholderText(QString::fromUtf8(entradas[i].c_str()));
+			h->addWidget(l.nome, 1);
+			l.estereo = new QPushButton(msg("Som.Stereo"), l.caixa);
+			l.estereo->setCheckable(true);
+			l.estereo->setToolTip(msg("Som.StereoTip"));
+			l.estereo->setFocusPolicy(Qt::NoFocus);
+			l.estereo->setStyleSheet(
+				QString("QPushButton { background: %1; border: 1px solid %2; border-radius: 10px;"
+					" padding: 2px 10px; color: %3; }"
+					"QPushButton:checked { background: %4; color: %5; border-color: %4; }")
+					.arg(QString(SOMUN_PANEL2), QString(SOMUN_LINE2), QString(SOMUN_GRAY),
+					     QString(SOMUN_WHITE), QString("#141414")));
+			h->addWidget(l.estereo);
+			/* a última entrada não tem com quem formar par */
+			l.estereo->setVisible(i + 1 < entradas.size());
+			linhas.push_back(l);
+			lista->addWidget(l.caixa);
+		}
+		lista->addStretch(1);
+		/* o que já está na janela Som vem marcado */
+		for (const PlSomCanal &c : atuais) {
+			if (c.entrada < 0 || c.entrada >= (int)linhas.size()) {
+				continue;
+			}
+			Linha &l = linhas[c.entrada];
+			l.usar->setChecked(true);
+			l.estereo->setChecked(c.entrada2 == c.entrada + 1);
+			l.nome->setText(QString::fromUtf8(c.nome.c_str()));
+		}
+		for (size_t i = 0; i < linhas.size(); i++) {
+			connect(linhas[i].usar, &QCheckBox::toggled, this, [this]() { arrumar(); });
+			connect(linhas[i].estereo, &QPushButton::toggled, this, [this]() { arrumar(); });
+		}
+		arrumar();
+		if (entradas.empty()) {
+			auto *nada = new QLabel(msg("Som.CardFailed"), dentro);
+			nada->setWordWrap(true);
+			lista->insertWidget(0, nada);
+		}
+
+		auto *botoes = new QHBoxLayout();
+		auto *todos = new QPushButton(msg("Som.ChannelsNone"), this);
+		connect(todos, &QPushButton::clicked, this, [this]() {
+			for (Linha &l : linhas) {
+				l.usar->setChecked(false);
+			}
+		});
+		botoes->addWidget(todos);
+		botoes->addStretch(1);
+		auto *cancelar = new QPushButton(msg("Som.Cancel"), this);
+		connect(cancelar, &QPushButton::clicked, this, &QDialog::reject);
+		botoes->addWidget(cancelar);
+		auto *ok = new QPushButton(msg("Som.ChannelsOk"), this);
+		ok->setStyleSheet(QString("QPushButton { background: %1; color: #141414; border-radius: 4px;"
+					  " padding: 5px 16px; font-weight: 600; }")
+					  .arg(QString(SOMUN_WHITE)));
+		connect(ok, &QPushButton::clicked, this, [this]() {
+			aplicar();
+			accept();
+		});
+		botoes->addWidget(ok);
+		col->addLayout(botoes);
+	}
+
+private:
+	struct Linha {
+		QWidget *caixa = nullptr;
+		QCheckBox *usar = nullptr;
+		QLabel *numero = nullptr;
+		QLineEdit *nome = nullptr;
+		QPushButton *estereo = nullptr;
+	};
+
+	/* a linha que vira o outro lado de um par some; o número mostra "17-18" */
+	void arrumar()
+	{
+		if (arrumando) {
+			return;
+		}
+		arrumando = true;
+		bool parDoAnterior = false;
+		for (size_t i = 0; i < linhas.size(); i++) {
+			Linha &l = linhas[i];
+			l.caixa->setVisible(!parDoAnterior);
+			if (parDoAnterior) {
+				l.usar->setChecked(false);
+				l.estereo->setChecked(false);
+				parDoAnterior = false;
+				continue;
+			}
+			bool par = l.estereo->isChecked() && i + 1 < linhas.size();
+			l.numero->setText(par ? QString("%1-%2").arg(i + 1).arg(i + 2) : QString::number(i + 1));
+			l.nome->setEnabled(l.usar->isChecked());
+			parDoAnterior = par;
+		}
+		arrumando = false;
+	}
+
+	void aplicar()
+	{
+		std::vector<PlSomCanal> quer;
+		for (size_t i = 0; i < linhas.size(); i++) {
+			Linha &l = linhas[i];
+			if (!l.usar->isChecked()) {
+				continue;
+			}
+			PlSomCanal c;
+			c.entrada = (int)i;
+			c.entrada2 = l.estereo->isChecked() && i + 1 < linhas.size() ? (int)i + 1 : -1;
+			c.nome = l.nome->text().trimmed().toStdString();
+			quer.push_back(c);
+			if (c.entrada2 >= 0) {
+				i++;
+			}
+		}
+		pl_som_placa_canais_set(driver.toUtf8().constData(), quer);
+	}
+
+	QString driver;
+	bool arrumando = false;
+	QVBoxLayout *lista = nullptr;
+	std::vector<Linha> linhas;
+};
+
+/* o nome de um programa para o canal: "Spotify" (do executável, sem ".exe") */
+QString nomeDoPrograma(const std::string &valor, const std::string &mostrado)
+{
+	/* o valor é "título:classe:executável" (com ':' trocado por '#3A' dentro de cada parte) */
+	QString v = QString::fromUtf8(valor.c_str());
+	QString exe = v.section(':', -1).replace("#3A", ":");
+	if (exe.endsWith(".exe", Qt::CaseInsensitive)) {
+		exe.chop(4);
+	}
+	if (exe.isEmpty()) {
+		return QString::fromUtf8(mostrado.c_str());
+	}
+	exe[0] = exe[0].toUpper();
+	return exe;
 }
 
 /* ---- a coluna das misturas (etapa 3, 03/12): Transmissão e Fone ---- */
@@ -478,9 +667,17 @@ private:
 		for (int ch = 1; ch <= 6; ch++) {
 			obs_source_t *f = obs_get_output_source(ch);
 			if (f) {
-				lista.emplace_back(nomeDoCanal(ch), QString("#%1").arg(ch));
+				/* 09/12: microfone e aparelho estéreo aparecem com o nome do canal */
+				lista.emplace_back(ehComputador(ch) ? nomeDoCanal(ch)
+								    : QString::fromUtf8(obs_source_get_name(f)),
+						   QString("#%1").arg(ch));
 				obs_source_release(f);
 			}
+		}
+		/* 09/12: os programas ("Som de um programa") */
+		std::vector<std::string> progs = pl_som_programas_nomes();
+		for (size_t i = 0; i < progs.size(); i++) {
+			lista.emplace_back(QString::fromUtf8(progs[i].c_str()), QString("@%1").arg(i));
 		}
 
 		QStringList agora;
@@ -498,7 +695,19 @@ private:
 		for (auto &a : lista) {
 			QPushButton *b = chip(a.first);
 			QString driver = a.second;
-			if (driver.startsWith("#")) {
+			if (driver.startsWith("@")) {
+				size_t indice = (size_t)driver.mid(1).toInt();
+				b->setToolTip(msg("Som.ProgramTip"));
+				connect(b, &QPushButton::clicked, this, [this, b, indice]() {
+					QMenu menu(this);
+					QAction *remover = menu.addAction(msg("Som.RemoveProgram"));
+					if (menu.exec(b->mapToGlobal(QPoint(0, b->height()))) == remover) {
+						pl_som_programa_remover(indice);
+						mostrados.clear();
+						atualizarTopo();
+					}
+				});
+			} else if (driver.startsWith("#")) {
 				int canal = driver.mid(1).toInt();
 				b->setToolTip(msg("Som.DeviceTip"));
 				connect(b, &QPushButton::clicked, this, [this, b, canal]() { menuDoCanal(b, canal); });
@@ -506,8 +715,14 @@ private:
 				b->setToolTip(msg("Som.CardTip"));
 				connect(b, &QPushButton::clicked, this, [this, b, driver]() {
 					QMenu menu(this);
+					/* 09/12: marcar/acrescentar canais depois */
+					QAction *canais = menu.addAction(msg("Som.CardChannels"));
+					menu.addSeparator();
 					QAction *tirar = menu.addAction(msg("Som.RemoveCard"));
-					if (menu.exec(b->mapToGlobal(QPoint(0, b->height()))) == tirar) {
+					QAction *escolha = menu.exec(b->mapToGlobal(QPoint(0, b->height())));
+					if (escolha == canais) {
+						abrirCanais(driver);
+					} else if (escolha == tirar) {
 						pl_som_placa_tirar(driver.toUtf8().constData());
 						atualizarTopo();
 					}
@@ -519,9 +734,19 @@ private:
 		}
 	}
 
+	void abrirCanais(const QString &driver)
+	{
+		DialogoCanais d(this, driver);
+		d.exec();
+		mostrados.clear();
+		atualizarTopo();
+	}
+
+	/* 09/12, pedido 08 etapa 2: "+ fonte de som", a lista curta */
 	void menuAparelho(QPushButton *botao)
 	{
 		QMenu menu(this);
+		/* placa / mesa multipista: entra vazia e abre a lista de canais */
 		QMenu *placas = menu.addMenu(msg("Som.AddCard"));
 		size_t total = pl_som_placas_total();
 		if (total == 0) {
@@ -547,33 +772,60 @@ private:
 				int n = pl_som_placa_ligar(nome.toUtf8().constData());
 				if (n <= 0) {
 					QMessageBox::warning(this, msg("Som.Title"), msg("Som.CardFailed"));
+				} else {
+					abrirCanais(nome);
 				}
 				atualizarTopo();
 			});
 		}
-		/* 04/12: som do computador e microfones (vieram das Configurações) */
-		for (bool computador : {true, false}) {
-			QMenu *sub = menu.addMenu(msg(computador ? "Som.AddComputer" : "Som.AddMicDevice"));
-			int canal = canalLivre(computador);
+		/* aparelho estéreo (mesa comum, restream, placa simples): um canal só; e microfone */
+		struct Tipo {
+			const char *texto;
+			const char *tipo;
+			bool computador;
+			const char *nome;
+		};
+		for (const Tipo &t : {Tipo{"Som.AddStereo", "estereo", false, "Som.StereoName"},
+				      Tipo{"Som.AddMicDevice", "microfone", false, nullptr},
+				      Tipo{"Som.AddComputer", "computador", true, nullptr}}) {
+			QMenu *sub = menu.addMenu(msg(t.texto));
+			int canal = canalLivre(t.computador);
 			if (canal < 0) {
 				sub->addAction(msg("Som.NoFreeChannel"))->setEnabled(false);
 				continue;
 			}
-			for (auto &a : aparelhosDoTipo(computador ? ID_COMPUTADOR : ID_MICROFONE)) {
+			QString nomeNovo = t.nome ? msg(t.nome) : QString();
+			const char *tipo = t.tipo;
+			for (auto &a : aparelhosDoTipo(t.computador ? ID_COMPUTADOR : ID_MICROFONE)) {
 				QString dev = a.second;
-				connect(sub->addAction(a.first), &QAction::triggered, this, [this, canal, dev]() {
-					porAparelho(canal, dev);
-					mostrados.clear();
-					atualizarTopo();
-				});
+				connect(sub->addAction(a.first), &QAction::triggered, this,
+					[this, canal, dev, tipo, nomeNovo]() {
+						porAparelho(canal, dev, tipo, nomeNovo);
+						mostrados.clear();
+						atualizarTopo();
+					});
 			}
 			if (sub->isEmpty()) {
 				sub->addAction(msg("Som.NoDevice"))->setEnabled(false);
 			}
 		}
-		menu.addSeparator();
-		QAction *mic = menu.addAction(msg("Som.AddMic"));
-		connect(mic, &QAction::triggered, this, []() { pl_audio_wizard_open(); });
+		/* som de um programa (Spotify, navegador...) */
+		QMenu *programas = menu.addMenu(msg("Som.AddProgram"));
+		for (auto &p : pl_som_programas_abertos()) {
+			std::string valor = p.second;
+			QString nome = nomeDoPrograma(p.second, p.first);
+			connect(programas->addAction(QString::fromUtf8(p.first.c_str())), &QAction::triggered, this,
+				[this, valor, nome]() {
+					if (!pl_som_programa_adicionar(valor.c_str(), nome.toUtf8().constData())) {
+						QMessageBox::warning(this, msg("Som.Title"), msg("Som.ProgramFailed"));
+					}
+					mostrados.clear();
+					atualizarTopo();
+				});
+		}
+		if (programas->isEmpty()) {
+			programas->addAction(msg("Som.NoProgram"))->setEnabled(false);
+		}
 		menu.exec(botao->mapToGlobal(QPoint(0, botao->height())));
 	}
 

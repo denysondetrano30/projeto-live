@@ -38,7 +38,7 @@ void pl_som_salvar(void);
 size_t pl_som_placas_total(void);
 bool pl_som_placa_nome(size_t i, char *nome, size_t tam);
 
-/* liga a placa (cria um canal por entrada; devolve quantos) e tira */
+/* 09/12: adiciona a placa SEM canais (devolve quantas entradas ela tem; 0 = não abriu) e remove */
 int pl_som_placa_ligar(const char *driver);
 void pl_som_placa_tirar(const char *driver);
 /* 04/12: tira um canal só (placa ou computador). false se não é um canal da janela Som. */
@@ -57,4 +57,31 @@ int pl_som_taxa(void);
 
 #ifdef __cplusplus
 }
+
+#include <string>
+#include <utility>
+#include <vector>
+
+/* ---- 09/12, pedido 08 etapa 2: placa entra vazia; ela marca os canais (mono ou par estéreo) ---- */
+struct PlSomCanal {
+	int entrada = 0;
+	int entrada2 = -1; /* o outro lado do par estéreo; -1 = mono */
+	std::string nome;
+};
+/* os nomes das entradas da placa (como o driver chama); vazio se não abriu */
+std::vector<std::string> pl_som_placa_entradas(const char *driver);
+/* os canais que estão na janela Som agora */
+std::vector<PlSomCanal> pl_som_placa_canais(const char *driver);
+/* deixa só estes canais (os que já existiam guardam volume, efeitos e grupo; o nome é trocado se vier) */
+void pl_som_placa_canais_set(const char *driver, const std::vector<PlSomCanal> &canais);
+
+/* o tipo do canal (para a cor sugerida, etapa 3): "microfone", "estereo", "computador", "programa" */
+void pl_som_tipo_set(struct obs_source *fonte, const char *tipo);
+std::string pl_som_tipo(struct obs_source *fonte);
+
+/* "Som de um programa": os programas abertos (nome para mostrar, valor) e adicionar um */
+std::vector<std::pair<std::string, std::string>> pl_som_programas_abertos(void);
+bool pl_som_programa_adicionar(const char *janela, const char *nome);
+std::vector<std::string> pl_som_programas_nomes(void);
+void pl_som_programa_remover(size_t i);
 #endif
