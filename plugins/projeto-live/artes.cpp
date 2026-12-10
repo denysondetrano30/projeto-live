@@ -1988,7 +1988,11 @@ public:
 		/* 09/12 (ela): a Cor das câmeras mora aqui, junto do que vai por cima do PGM */
 		auto *cor = new QPushButton(msg("Studio.ColorMenu"), this);
 		cor->setAutoDefault(false);
-		connect(cor, &QPushButton::clicked, this, []() { pl_studio_color_toggle(); });
+		/* 10/12 (ela: "o Cor abre por trás"): o painel Cor fica na janela principal — esta sai da frente */
+		connect(cor, &QPushButton::clicked, this, [this]() {
+			close();
+			pl_studio_color_toggle();
+		});
 		side->addWidget(cor);
 		auto *add = new QPushButton(msg("Artes.Add"), this);
 		somun_make_primary(add);
