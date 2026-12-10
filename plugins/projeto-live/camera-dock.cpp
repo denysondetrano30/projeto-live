@@ -1803,6 +1803,32 @@ void organizeEntry(obs_source_t *sceneSource)
 	}
 }
 
+/* 10/12 (ela): "Duplicar entrada" — uma cópia que usa as MESMAS câmeras e fontes (não copia as fontes),
+ * para fazer variações (ex.: Pastor e Pastor + legenda) ou pôr uma segunda câmera. */
+void duplicateEntry(obs_source_t *sceneSource)
+{
+	obs_scene_t *scene = obs_scene_from_source(sceneSource);
+	if (!scene) {
+		return;
+	}
+	std::string base = obs_source_get_name(sceneSource);
+	std::string name;
+	for (int n = 2; n < 1000; n++) {
+		name = base + " " + std::to_string(n);
+		obs_source_t *taken = obs_get_source_by_name(name.c_str());
+		if (!taken) {
+			break;
+		}
+		obs_source_release(taken);
+	}
+	obs_scene_t *copy = obs_scene_duplicate(scene, name.c_str(), OBS_SCENE_DUP_REFS);
+	if (copy) {
+		blog(LOG_INFO, "[projeto-live] entrada duplicada: '%s' -> '%s'", base.c_str(), name.c_str());
+		obs_scene_release(copy);
+	}
+	refreshAllNow();
+}
+
 void renameEntry(obs_source_t *sceneSource)
 {
 	QString current = QString::fromUtf8(obs_source_get_name(sceneSource));
@@ -1906,6 +1932,7 @@ void showCardMenu(Card *card, const QPoint &where)
 	cleanAction->setToolTip(msg("Entries.CleanHint"));
 	menu.setToolTipsVisible(true);
 	menu.addSeparator();
+	QAction *duplicateAction = menu.addAction(msg("Entries.Duplicate"));
 	QAction *renameAction = menu.addAction(msg("Entries.Rename"));
 	QAction *deleteAction = menu.addAction(msg("Entries.Delete"));
 
@@ -1922,6 +1949,8 @@ void showCardMenu(Card *card, const QPoint &where)
 		setEntryFlag(scene, KEY_HIDDEN, true);
 	} else if (chosen == cleanAction) {
 		setEntryFlag(scene, KEY_CLEAN, cleanAction->isChecked());
+	} else if (chosen == duplicateAction) {
+		duplicateEntry(scene);
 	} else if (chosen == renameAction) {
 		renameEntry(scene);
 	} else if (chosen == deleteAction) {
