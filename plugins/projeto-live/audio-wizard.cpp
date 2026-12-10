@@ -257,6 +257,7 @@ private:
 		auto *title = new QLabel(QStringLiteral("<h3>%1</h3>").arg(moduleText(titleKey)), widget);
 		auto *text = new QLabel(moduleText(textKey), widget);
 		text->setWordWrap(true);
+		text->setVisible(!text->text().isEmpty()); /* 10/12: sem frase, sem espaço */
 		layout->addWidget(title);
 		layout->addWidget(text);
 		*body = layout;

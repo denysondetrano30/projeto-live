@@ -1165,7 +1165,12 @@ private:
 		auto *label = new QLabel(moduleText(text), parent);
 		label->setWordWrap(true);
 		label->setStyleSheet(QStringLiteral("color: #8C8C8C;"));
-		form->addRow(QString(), label);
+		/* 10/12 (varredura): sem frase de ajuda, a linha nem entra */
+		if (!label->text().isEmpty()) {
+			form->addRow(QString(), label);
+		} else {
+			label->hide();
+		}
 		return label;
 	}
 
@@ -2084,6 +2089,7 @@ public:
 		/* No alto: a explicação e o botão Conferir (parte G4); embaixo deles, o resultado. */
 		auto *top = new QHBoxLayout();
 		auto *help = new QLabel(moduleText("Destinations.Help"), this);
+		help->setVisible(!help->text().isEmpty()); /* 10/12: sem frase de ajuda */
 		help->setWordWrap(true);
 		top->addWidget(help, 1);
 		auto *check = new QPushButton(moduleText("Check.Button"), this);

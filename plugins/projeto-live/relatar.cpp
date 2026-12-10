@@ -188,6 +188,7 @@ public:
 		layout->setSpacing(12);
 
 		auto *hint = new QLabel(msg("Relatar.Hint"), this);
+		hint->setVisible(!hint->text().isEmpty()); /* 10/12: sem frase, sem espaço */
 		hint->setWordWrap(true);
 		hint->setStyleSheet(QString("color: %1;").arg(SOMUN_GRAY2));
 		layout->addWidget(hint);
