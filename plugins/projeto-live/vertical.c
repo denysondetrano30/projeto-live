@@ -271,6 +271,7 @@ static bool is_camera(obs_source_t *source)
 {
 	static const char *cameras[] = {
 		"projeto_live_phone_source",
+		"somun_webcam_source", /* 10/12: o Celular sem app também é câmera (enche o vertical) */
 		"dshow_input",
 		"av_capture_input",
 		"macos-avcapture",

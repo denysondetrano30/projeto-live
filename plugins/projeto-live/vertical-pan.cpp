@@ -172,8 +172,11 @@ bool isCamera(obs_source_t *source)
 	if (!id) {
 		return false;
 	}
-	for (const char *known : {"projeto_live_phone_source", "dshow_input", "av_capture_input", "macos-avcapture",
-				  "macos-avcapture-fast", "v4l2_input", "decklink-input", "aja_source", "ndi_source"}) {
+	/* 10/12 (ela: "a setinha do vertical não funciona"): também o Celular sem app e vídeo (Mídia/VLC), que
+	 * antes ficavam de fora e as setas não faziam nada */
+	for (const char *known : {"projeto_live_phone_source", "somun_webcam_source", "dshow_input", "av_capture_input",
+				  "macos-avcapture", "macos-avcapture-fast", "v4l2_input", "decklink-input", "aja_source",
+				  "ndi_source", "ffmpeg_source", "vlc_source"}) {
 		if (strcmp(id, known) == 0) {
 			return true;
 		}
