@@ -25,6 +25,7 @@
 
 #include "qt-wrappers.hpp"
 
+#include <QGridLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QList>
@@ -369,7 +370,7 @@ void OBSBasicSourceSelect::somunBuild()
 		"QLineEdit#somunBusca { background: #141414; border: 1px solid #2A2A2A; border-radius: 6px;"
 		" padding: 5px 10px; color: #F2F2F2; }"
 		"QPushButton#somunTipo { background: #232323; border: 1px solid #2A2A2A; border-radius: 6px;"
-		" min-width: 170px; min-height: 40px; padding: 0 12px; text-align: left; font-size: 14px; }"
+		" min-height: 40px; padding: 0 12px; text-align: left; font-size: 14px; }"
 		"QPushButton#somunTipo:hover { background: #2A2A2A; border-color: #3A3A3A; }"
 		"QPushButton#somunTipo:pressed { background: #3A3A3A; }"));
 
@@ -382,7 +383,7 @@ void OBSBasicSourceSelect::somunBuild()
 	ui->deprecatedFrame->hide();
 	ui->sourceSelectTitle->setObjectName("somunTitulo");
 	ui->sourceSelectTitle->setText(QString::fromUtf8("Recentes"));
-	ui->existingScrollArea->setMaximumHeight(150);
+	ui->existingScrollArea->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
 
 	auto *col = ui->verticalLayout_2;
 	auto *busca = new QLineEdit(this);
@@ -402,6 +403,9 @@ void OBSBasicSourceSelect::somunBuild()
 	gl->setSpacing(12);
 	area->setWidget(grupos);
 	col->addWidget(area, 1);
+	/* Recentes no topo da mesma rolagem dos grupos */
+	gl->addWidget(ui->sourceSelectTitle);
+	gl->addWidget(ui->selectSourceFrame);
 
 	OBSBasic *main = OBSBasic::Get();
 	QSet<QString> usados;
@@ -436,12 +440,21 @@ void OBSBasicSourceSelect::somunBuild()
 		t->setObjectName("somunTitulo");
 		v->addWidget(t);
 		auto *linha = new QWidget(caixa);
-		auto *flow = new FlowLayout(linha, 0, 8, 8);
+		auto *grade = new QGridLayout(linha);
+		grade->setContentsMargins(0, 0, 0, 0);
+		grade->setHorizontalSpacing(8);
+		grade->setVerticalSpacing(8);
 		std::vector<QWidget *> bs;
+		int n = 0;
 		for (auto &tp : tipos) {
 			QPushButton *b = botao(linha, tp.first, tp.second);
-			flow->addWidget(b);
+			b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+			grade->addWidget(b, n / 4, n % 4);
+			n++;
 			bs.push_back(b);
+		}
+		for (int c = 0; c < 4; c++) {
+			grade->setColumnStretch(c, 1);
 		}
 		v->addWidget(linha);
 		gl->addWidget(caixa);
@@ -479,6 +492,7 @@ void OBSBasicSourceSelect::somunBuild()
 	grupo(QString::fromUtf8("Outros"), outros);
 	gl->addStretch(1);
 	resize(980, 640);
+	QMetaObject::invokeMethod(this, [this]() { updateButtonVisibility(); }, Qt::QueuedConnection);
 }
 
 void OBSBasicSourceSelect::somunFilter(const QString &text)
@@ -538,6 +552,16 @@ void OBSBasicSourceSelect::showEvent(QShowEvent *)
 
 void OBSBasicSourceSelect::updateButtonVisibility()
 {
+	/* somun (10/12, pedido dela): os Recentes mostram tudo (sem rolagem própria) e empurram os grupos para
+	 * baixo; quem rola é a janela inteira */
+	if (existingFlowLayout && !somunGroups.empty()) {
+		int w = ui->existingScrollArea->viewport()->width();
+		int h = existingFlowLayout->heightForWidth(w > 0 ? w : width());
+		if (h > 0 && ui->existingScrollArea->height() != h + 4) {
+			ui->existingScrollArea->setFixedHeight(h + 4);
+		}
+	}
+
 	QList<QAbstractButton *> buttons = sourceButtons->buttons();
 
 	if (buttons.size() <= 0) {
@@ -683,6 +707,8 @@ void OBSBasicSourceSelect::updateExistingSources(int limit)
 	setTabOrder(prevTabWidget, ui->addExistingContainer);
 
 	connect(sourceButtons, &QButtonGroup::buttonToggled, this, &OBSBasicSourceSelect::sourceButtonToggled);
+	/* somun (10/12): a altura dos Recentes acompanha o que tem dentro */
+	QMetaObject::invokeMethod(this, [this]() { updateButtonVisibility(); }, Qt::QueuedConnection);
 
 	ui->existingListFrame->adjustSize();
 }
