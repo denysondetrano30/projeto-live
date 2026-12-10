@@ -47,4 +47,82 @@
     --primary_lighter: var(--blue1);
     --primary_dark: var(--blue4);
     --primary_darker: var(--blue5);
+
+    /* 10/12 (varredura visual, pedido dela): o resto da cara do somun nas janelas que vêm do OBS */
+    --bg_window: #1C1C1C;
+    --bg_base: #232323;
+    --bg_preview: #141414;
+    --text_muted: #8C8C8C;
+
+    --border_color: #3A3A3A;
+    --border_radius: 6px;
+    --border_radius_small: 4px;
+    --border_radius_large: 8px;
+
+    --scrollbar_size: 8px;
+    --scrollbar_handle: #3A3A3A;
+    --scrollbar_bg: #1C1C1C;
+    --scrollbar_hover: #5A5A5A;
+    --scrollbar_down: #8C8C8C;
+    --scrollbar_border: #1C1C1C;
+
+    --input_bg: #141414;
+    --input_bg_hover: #141414;
+    --input_bg_focus: #141414;
+    --input_border: #3A3A3A;
+    --input_border_hover: #5A5A5A;
+    --input_border_focus: #8C8C8C;
+
+    --list_item_bg_selected: #3A3A3A;
+    --list_item_bg_hover: #2A2A2A;
+
+    --button_bg: #232323;
+    --button_bg_hover: #2A2A2A;
+    --button_bg_down: #141414;
+    --button_bg_disabled: #1C1C1C;
+    --button_border: #3A3A3A;
+    --button_border_hover: #5A5A5A;
+    --button_border_focus: #8C8C8C;
+
+    --tab_bg_down: #3A3A3A;
+    --tab_border_focus: #8C8C8C;
+    --tab_border_selected: #8C8C8C;
+}
+
+/* A fonte do somun em tudo (Outfit é carregada pelo plugin do live) */
+QWidget {
+    font-family: "Outfit";
+}
+
+/* Botão principal das janelas (OK, Salvar, Sim): branco com letra preta, como nas nossas */
+QPushButton:default {
+    background-color: #FFFFFF;
+    color: #141414;
+    border-color: #FFFFFF;
+    font-weight: 600;
+}
+
+QPushButton:default:hover {
+    background-color: #E6E6E6;
+    border-color: #E6E6E6;
+}
+
+QToolTip {
+    background-color: #232323;
+    color: #F2F2F2;
+    border: 1px solid #3A3A3A;
+    padding: 4px 6px;
+}
+
+QMenu {
+    background-color: #232323;
+    border: 1px solid #3A3A3A;
+}
+
+QMenu::item:selected {
+    background-color: #3A3A3A;
+}
+
+QMenu::separator {
+    background-color: #3A3A3A;
 }
