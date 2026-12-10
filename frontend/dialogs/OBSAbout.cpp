@@ -1,4 +1,7 @@
 #include "OBSAbout.hpp"
+#include <QCoreApplication>
+#include <QFile>
+#include <QDir>
 
 #include <widgets/OBSBasic.hpp>
 #include <utility/RemoteTextThread.hpp>
@@ -29,23 +32,23 @@ OBSAbout::OBSAbout(QWidget *parent) : QDialog(parent), ui(new Ui::OBSAbout)
 
 	QString ver = obs_get_version_string();
 
-	ui->version->setText(ver + bitness);
-
-	ui->contribute->setText(QTStr("About.Contribute"));
-
-	if (steam) {
-		delete ui->donate;
-	} else {
-		ui->donate->setText("&nbsp;&nbsp;<a href='https://obsproject.com/contribute'>" + QTStr("About.Donate") +
-				    "</a>");
-		ui->donate->setTextInteractionFlags(Qt::TextBrowserInteraction);
-		ui->donate->setOpenExternalLinks(true);
+	/* somun (10/12, pedido dela): o Sobre é do somun live — nome, versão do instalador e o crédito ao OBS
+	 * Studio (exigência da licença GPL); sem o "Apoie o OBS Project" e sem a lista do Patreon deles. */
+	ui->name->setText(QStringLiteral("somun live"));
+	QString numero;
+	{
+		QFile arquivo(QDir(QCoreApplication::applicationDirPath()).filePath("../../../somun-versao.txt"));
+		if (arquivo.open(QIODevice::ReadOnly)) {
+			numero = QString::fromUtf8(arquivo.readAll()).trimmed();
+		}
 	}
+	ui->version->setText(numero.isEmpty() ? QString::fromUtf8("versão de teste")
+					      : QString::fromUtf8("versão %1").arg(numero));
+	ui->version->setToolTip(QString::fromUtf8("OBS Studio %1%2 por baixo").arg(ver, bitness));
 
-	ui->getInvolved->setText("&nbsp;&nbsp;<a href='https://obsproject.com/developer-contributing'>" +
-				 QTStr("About.GetInvolved") + "</a>");
-	ui->getInvolved->setTextInteractionFlags(Qt::TextBrowserInteraction);
-	ui->getInvolved->setOpenExternalLinks(true);
+	ui->contribute->hide();
+	ui->donate->hide();
+	ui->getInvolved->hide();
 
 	ui->about->setText("<a href='#'>" + QTStr("About") + "</a>");
 	ui->authors->setText("<a href='#'>" + QTStr("About.Authors") + "</a>");
@@ -62,67 +65,17 @@ OBSAbout::OBSAbout(QWidget *parent) : QDialog(parent), ui(new Ui::OBSAbout)
 	connect(ui->authors, &ClickableLabel::clicked, this, &OBSAbout::ShowAuthors);
 	connect(ui->license, &ClickableLabel::clicked, this, &OBSAbout::ShowLicense);
 
-	QPointer<OBSAbout> about(this);
-
-	OBSBasic *main = OBSBasic::Get();
-	if (main->patronJson.empty() && !main->patronJsonThread) {
-		RemoteTextThread *thread =
-			new RemoteTextThread("https://obsproject.com/patreon/about-box.json", "application/json");
-		QObject::connect(thread, &RemoteTextThread::Result, main, &OBSBasic::UpdatePatronJson);
-		QObject::connect(thread, &RemoteTextThread::Result, this, &OBSAbout::ShowAbout);
-		main->patronJsonThread.reset(thread);
-		thread->start();
-	} else {
-		ShowAbout();
-	}
+	ShowAbout();
 }
 
 void OBSAbout::ShowAbout()
 {
-	OBSBasic *main = OBSBasic::Get();
-
-	if (main->patronJson.empty()) {
-		return;
-	}
-
-	std::string error;
-	Json json = Json::parse(main->patronJson, error);
-	const Json::array &patrons = json.array_items();
-	QString text;
-
-	text += "<h1>Top Patreon contributors:</h1>";
-	text += "<p style=\"font-size:16px;\">";
-	bool first = true;
-	bool top = true;
-
-	for (const Json &patron : patrons) {
-		std::string name = patron["name"].string_value();
-		std::string link = patron["link"].string_value();
-		int amount = patron["amount"].int_value();
-
-		if (top && amount < 5000) {
-			text += "</p>";
-			top = false;
-		} else if (!first) {
-			text += "<br/>";
-		}
-
-		if (!link.empty()) {
-			text += "<a href=\"";
-			text += QT_UTF8(link.c_str()).toHtmlEscaped();
-			text += "\">";
-		}
-		text += QT_UTF8(name.c_str()).toHtmlEscaped();
-		if (!link.empty()) {
-			text += "</a>";
-		}
-
-		if (first) {
-			first = false;
-		}
-	}
-
-	ui->textBrowser->setHtml(text);
+	ui->textBrowser->setHtml(QString::fromUtf8(
+		"<h1 style=\"font-weight:200;\">som<b style=\"font-weight:800;\">un</b>"
+		"<span style=\"color:#E5483B;\">.</span></h1>"
+		"<p style=\"font-size:16px;\">tudo que ecoa em unidade.</p>"
+		"<p>Feito com o <b>OBS Studio</b> (GPL-2.0), obsproject.com — os autores estão em Autores e as "
+		"licenças em Licenças.</p>"));
 }
 
 void OBSAbout::ShowAuthors()
