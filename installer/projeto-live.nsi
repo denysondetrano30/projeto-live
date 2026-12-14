@@ -71,7 +71,9 @@ SetCompressor /SOLID lzma
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\ProjetoLive"
 !define MENU "$SMPROGRAMS\somun"
 !define OBS_EXE "$INSTDIR\OBS\bin\64bit\obs64.exe"
-!define PROJECTION_EXE "$INSTDIR\Projecao\FreeShow.exe"
+; 14/12: o .exe do somun tela deixou de se chamar FreeShow.exe (o antigo ainda vale para achar instalações velhas)
+!define PROJECTION_EXE "$INSTDIR\Projecao\somun-tela.exe"
+!define PROJECTION_EXE_VELHO "$INSTDIR\Projecao\FreeShow.exe"
 ; App "Dispositivos Apple" (traz o serviço que o iPhone usa pelo cabo).
 !define APPLE_DEVICES_URL "https://apps.microsoft.com/detail/9np83lwlpz9k"
 
@@ -183,6 +185,7 @@ Function EscuroFim
 FunctionEnd
 
 Var PASTA_VELHA
+Var TELA_EXE
 
 Function .onInit
 	${IfNot} ${RunningX64}
@@ -262,7 +265,7 @@ Section "somun" SecMain
 			${EndIf}
 		!endif
 		!ifndef TEM_TELA
-			${If} ${FileExists} "$PASTA_VELHA\Projecao\FreeShow.exe"
+			${If} ${FileExists} "$PASTA_VELHA\Projecao\*.exe"
 				Rename "$PASTA_VELHA\Projecao" "$INSTDIR\Projecao"
 			${EndIf}
 		!endif
@@ -280,6 +283,7 @@ Section "somun" SecMain
 	!ifdef TEM_TELA
 		${If} ${Silent}
 			!insertmacro CloseApp "FreeShow.exe"
+			!insertmacro CloseApp "somun-tela.exe"
 		${EndIf}
 		RMDir /r "$INSTDIR\Projecao"
 		SetOutPath "$INSTDIR\Projecao"
@@ -304,6 +308,14 @@ Section "somun" SecMain
 	File "somun-live.ico"
 	File "somun-tela.ico"
 
+	; O somun tela que está na pasta (o novo, ou um antigo ainda com o nome FreeShow.exe).
+	StrCpy $TELA_EXE ""
+	${If} ${FileExists} "${PROJECTION_EXE}"
+		StrCpy $TELA_EXE "${PROJECTION_EXE}"
+	${ElseIf} ${FileExists} "${PROJECTION_EXE_VELHO}"
+		StrCpy $TELA_EXE "${PROJECTION_EXE_VELHO}"
+	${EndIf}
+
 	; Atalhos e firewall de cada app que está na pasta (o que veio agora e o que já estava).
 	${If} ${FileExists} "${OBS_EXE}"
 		; a pasta de trabalho do OBS precisa ser a do obs64.exe
@@ -312,11 +324,11 @@ Section "somun" SecMain
 		CreateShortcut "$DESKTOP\somun live.lnk" "${OBS_EXE}" "" "$INSTDIR\somun-live.ico" 0
 		!insertmacro FirewallRule "somun live" "${OBS_EXE}"
 	${EndIf}
-	${If} ${FileExists} "${PROJECTION_EXE}"
+	${If} $TELA_EXE != ""
 		SetOutPath "$INSTDIR\Projecao"
-		CreateShortcut "${MENU}\somun tela.lnk" "${PROJECTION_EXE}" "" "$INSTDIR\somun-tela.ico" 0
-		CreateShortcut "$DESKTOP\somun tela.lnk" "${PROJECTION_EXE}" "" "$INSTDIR\somun-tela.ico" 0
-		!insertmacro FirewallRule "somun tela" "${PROJECTION_EXE}"
+		CreateShortcut "${MENU}\somun tela.lnk" "$TELA_EXE" "" "$INSTDIR\somun-tela.ico" 0
+		CreateShortcut "$DESKTOP\somun tela.lnk" "$TELA_EXE" "" "$INSTDIR\somun-tela.ico" 0
+		!insertmacro FirewallRule "somun tela" "$TELA_EXE"
 	${EndIf}
 	SetOutPath "$INSTDIR"
 	CreateShortcut "${MENU}\Desinstalar o somun.lnk" "$INSTDIR\Desinstalar.exe"
@@ -328,7 +340,7 @@ Section "somun" SecMain
 
 	WriteUninstaller "$INSTDIR\Desinstalar.exe"
 	${If} ${FileExists} "${OBS_EXE}"
-	${AndIf} ${FileExists} "${PROJECTION_EXE}"
+	${AndIf} $TELA_EXE != ""
 		WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayName" "somun live e somun tela"
 		WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayIcon" "$INSTDIR\somun-live.ico"
 	${ElseIf} ${FileExists} "${OBS_EXE}"

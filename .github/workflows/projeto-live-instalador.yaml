@@ -135,7 +135,7 @@ jobs:
           unset NODE_OPTIONS
           npm run build
           npx electron-builder --config config/building/electron-builder.local.yaml --win dir --x64 --publish never
-          test -f dist/win-unpacked/FreeShow.exe
+          test -f dist/win-unpacked/somun-tela.exe
           mkdir -p ../installer/stage/projecao
           cp -r dist/win-unpacked/. ../installer/stage/projecao/
 

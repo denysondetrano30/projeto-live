@@ -77,7 +77,10 @@ QString baseDir()
 /* O somun tela está na mesma pasta? Então a atualização é a do instalador completo. */
 bool withTela()
 {
-	return QFileInfo::exists(QDir(baseDir()).filePath("Projecao/FreeShow.exe"));
+	/* 14/12: o .exe do tela virou somun-tela.exe (FreeShow.exe nas instalações antigas) */
+	QDir base(baseDir());
+	return QFileInfo::exists(base.filePath("Projecao/somun-tela.exe")) ||
+	       QFileInfo::exists(base.filePath("Projecao/FreeShow.exe"));
 }
 
 int localNumber()
@@ -303,7 +306,7 @@ void frontendEvent(enum obs_frontend_event event, void *)
 #ifdef _WIN32
 	/* "Depois": instala ao fechar, se o somun tela também estiver fechado. */
 	QString file = takeReady();
-	if (!installing && !file.isEmpty() && !running(L"FreeShow.exe")) {
+	if (!installing && !file.isEmpty() && !running(L"FreeShow.exe") && !running(L"somun-tela.exe")) {
 		launch(QString("start \"\" \"%1\" /S").arg(QDir::toNativeSeparators(file)));
 	}
 #endif
