@@ -1,17 +1,13 @@
 /*
  * Projeto Live: a janela própria do Projeto Live.
  *
- * Dois modos, um clique:
- * - modo somun live: esta janela, a tela "Operar" do monitor 1, com a cara do somun. No topo, o
- *   logo "live.", o culto, Gravar/Gravando, Transmitir/No ar · tempo e o "⋯" (Acompanhar, tecla de
- *   falar, transições, modo estúdio, configurações, Modo OBS e os menus do OBS); no meio, Prévia
- *   (moldura branca), cortar e a transição, No ar (moldura vermelha) e as duas telas em pé
- *   pequenas; embaixo, Entradas e Som; à direita, Equipe e Situação completa. As fontes da entrada
- *   abrem numa janelinha pelo botão direito. No monitor 2 fica o "Acompanhar" (watch-window.cpp).
- *   A janela do OBS fica escondida. Os painéis são cópias dos mesmos painéis do OBS (mesmo código);
- * - modo OBS: a janela original do OBS, como sempre foi. Esta fica escondida.
- *
- * O OBS lembra o último modo usado (modo.json) e abre nele; na primeira vez, no modo somun live.
+ * A tela "Operar" do monitor 1, com a cara do somun. No topo, o logo "live.", o culto,
+ * Gravar/Gravando, Transmitir/No ar · tempo e o "⋯" (Acompanhar, tecla de falar, transições, modo
+ * estúdio e configurações); no meio, Prévia (moldura branca), cortar e a transição, No ar (moldura
+ * vermelha) e as duas telas em pé pequenas; embaixo, Entradas e Som; à direita, Equipe e Situação
+ * completa. As fontes da entrada abrem numa janelinha pelo botão direito. No monitor 2 fica o
+ * "Acompanhar" (watch-window.cpp). A janela do OBS fica sempre escondida (14/12, ela: o "Modo OBS" /
+ * layout clássico saiu; o somun live abre sempre aqui).
  *
  * Prévia e Programa são desenhados aqui mesmo (o OBS deixa desenhar uma cena em qualquer janela):
  * a Prévia desenha a cena da prévia; o Programa desenha a saída do OBS, a mesma que vai para a live,
@@ -119,10 +115,6 @@
 
 namespace {
 
-const char *const MODE_FILE = "modo.json";
-const char *const MODE_LIVE = "projeto-live";
-const char *const MODE_OBS = "obs";
-
 QString msg(const char *key)
 {
 	return QString::fromUtf8(obs_module_text(key));
@@ -140,40 +132,6 @@ void setObsShowing(bool showing)
 	if (QWidget *main = obsWindow()) {
 		QMetaObject::invokeMethod(main, "SetShowing", Q_ARG(bool, showing));
 	}
-}
-
-std::string loadMode()
-{
-	char *path = obs_module_config_path(MODE_FILE);
-	obs_data_t *data = path ? obs_data_create_from_json_file_safe(path, "bak") : nullptr;
-	bfree(path);
-	/* Primeira abertura (sem modo.json): já no nosso layout. */
-	std::string mode = MODE_LIVE;
-	if (data) {
-		const char *saved = obs_data_get_string(data, "modo");
-		if (saved && *saved) {
-			mode = saved;
-		}
-		obs_data_release(data);
-	}
-	return mode;
-}
-
-void saveMode(const char *mode)
-{
-	obs_data_t *data = obs_data_create();
-	obs_data_set_string(data, "modo", mode);
-	char *dir = obs_module_config_path("");
-	if (dir) {
-		os_mkdirs(dir);
-		bfree(dir);
-	}
-	char *path = obs_module_config_path(MODE_FILE);
-	if (path) {
-		obs_data_save_json_safe(data, path, "tmp", "bak");
-		bfree(path);
-	}
-	obs_data_release(data);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -1415,7 +1373,6 @@ public:
 	}
 
 	/* Fechar a nossa janela é fechar o OBS (com as perguntas de sempre, se estiver ao vivo). */
-	static void enterObs();
 	static void cutNow();
 	static void transitionNow() { obs_frontend_preview_program_trigger_transition(); }
 
@@ -1564,8 +1521,6 @@ private:
 
 		QAction *deck = menu.addAction(msg("Deck.Menu"));
 		QAction *report = menu.addAction(msg("Relatar.Menu"));
-		menu.addSeparator();
-		QAction *toObs = menu.addAction(msg("Studio.ToObs"));
 
 		QAction *chosen = menu.exec(moreButton->mapToGlobal(QPoint(0, moreButton->height())));
 		if (!chosen) {
@@ -1609,8 +1564,6 @@ private:
 			}
 		} else if (chosen == settings) {
 			pl_settings_window_open(this);
-		} else if (chosen == toObs) {
-			enterObs();
 		}
 	}
 
@@ -2161,18 +2114,6 @@ void transitionFromAnywhere()
 }
 bool started = false;
 
-void StudioWindow::enterObs()
-{
-	saveMode(MODE_OBS);
-	setObsShowing(true);
-	pl_talk_key_set_active(false);
-	if (studioWindow) {
-		studioWindow->hide();
-	}
-	/* O Acompanhar some junto (é parte da tela de operar). */
-	pl_watch_update(nullptr);
-}
-
 /* CORTAR: troca na hora, sem a transição. Usa a transição "Cortar" do OBS só para este corte e
  * volta para a transição escolhida logo depois (no OBS isso tudo acontece de uma vez). */
 void StudioWindow::cutNow()
@@ -2206,7 +2147,6 @@ void StudioWindow::cutNow()
 
 void enterLive()
 {
-	saveMode(MODE_LIVE);
 	if (!obs_frontend_preview_program_mode_active()) {
 		obs_frontend_set_preview_program_mode(true);
 	}
@@ -2232,23 +2172,19 @@ void enterLive()
 	setObsShowing(false);
 }
 
+/* 14/12 (ela): o layout clássico saiu. Se a janela do OBS aparecer (pelo ícone da bandeja), este
+ * item do menu Ferramentas volta para a nossa. */
 void toolsMenuClicked(void *)
 {
-	if (studioWindow && studioWindow->isVisible()) {
-		StudioWindow::enterObs();
-	} else {
-		enterLive();
-	}
+	enterLive();
 }
 
 void frontendEvent(enum obs_frontend_event event, void *)
 {
 	if (event == OBS_FRONTEND_EVENT_FINISHED_LOADING && !started) {
 		started = true;
-		if (loadMode() == MODE_LIVE) {
-			/* Depois de o OBS terminar de mostrar a janela dele. */
-			QTimer::singleShot(0, []() { enterLive(); });
-		}
+		/* Sempre no nosso layout (14/12: o clássico saiu). Depois de o OBS mostrar a janela dele. */
+		QTimer::singleShot(0, []() { enterLive(); });
 	} else if (event == OBS_FRONTEND_EVENT_EXIT) {
 		pl_talk_key_release();
 		pl_entries_set_sources_opener(nullptr);
