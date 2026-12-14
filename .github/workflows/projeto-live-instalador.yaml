@@ -163,14 +163,17 @@ jobs:
           } else {
             $makensis = $makensis.Source
           }
-          & $makensis /V2 "/DVERSION=${{ steps.obs.outputs.short }}" "/DNUMERO=${{ github.run_number }}" installer/projeto-live.nsi
-          if ($LASTEXITCODE -ne 0) { throw "makensis falhou" }
+          # 14/12 (ela): três instaladores do mesmo arquivo — completo (live + tela), só live e só tela.
+          foreach ($tipo in "completo", "live", "tela") {
+            & $makensis /V2 "/DVERSION=${{ steps.obs.outputs.short }}" "/DNUMERO=${{ github.run_number }}" "/DTIPO=$tipo" installer/projeto-live.nsi
+            if ($LASTEXITCODE -ne 0) { throw "makensis falhou ($tipo)" }
+          }
 
       - name: Guarda o instalador
         uses: actions/upload-artifact@v4
         with:
-          name: somun-live-instalador-${{ steps.obs.outputs.short }}
-          path: installer/somun-live-instalador-*.exe
+          name: somun-instaladores-${{ steps.obs.outputs.short }}
+          path: installer/somun-*instalador-*.exe
           if-no-files-found: error
           compression-level: 0
 
@@ -180,11 +183,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $repo = $env:GITHUB_REPOSITORY
-          # 14/12: o instalador se chama somun-live-instalador-<commit>.exe; na Release continua com o nome
-          # antigo ProjetoLive-Instalador.exe porque a atualizacao automatica ja instalada procura esse nome.
-          Copy-Item (Get-ChildItem installer/somun-live-instalador-*.exe | Select-Object -First 1).FullName installer/ProjetoLive-Instalador.exe
+          # 14/12: tres instaladores. O completo continua na Release com o nome antigo
+          # ProjetoLive-Instalador.exe (a atualizacao automatica das versoes antigas procura esse nome).
+          Copy-Item (Get-ChildItem installer/somun-instalador-*.exe | Select-Object -First 1).FullName installer/ProjetoLive-Instalador.exe
+          Copy-Item (Get-ChildItem installer/somun-live-instalador-*.exe | Select-Object -First 1).FullName installer/somun-live-instalador.exe
+          Copy-Item (Get-ChildItem installer/somun-tela-instalador-*.exe | Select-Object -First 1).FullName installer/somun-tela-instalador.exe
           $tag = "33.0.1-projetolive"
-          $notes = "Instalador de teste do somun live (somun live + somun tela). Compilacao ${{ steps.obs.outputs.short }}."
+          $notes = "Instaladores do somun: ProjetoLive-Instalador.exe (somun live + somun tela), somun-live-instalador.exe (so o live) e somun-tela-instalador.exe (so o tela). Compilacao ${{ steps.obs.outputs.short }}."
           gh release view $tag -R $repo *> $null
           if ($LASTEXITCODE -ne 0) {
             gh release create $tag -R $repo --prerelease --target master --title "somun live (teste)" --notes $notes
@@ -192,12 +197,17 @@ jobs:
           } else {
             gh release edit $tag -R $repo --notes $notes
           }
-          gh release upload $tag installer/ProjetoLive-Instalador.exe -R $repo --clobber
-          if ($LASTEXITCODE -ne 0) { throw "nao deu para enviar o instalador" }
+          foreach ($f in "ProjetoLive-Instalador.exe", "somun-live-instalador.exe", "somun-tela-instalador.exe") {
+            gh release upload $tag "installer/$f" -R $repo --clobber
+            if ($LASTEXITCODE -ne 0) { throw "nao deu para enviar $f" }
+          }
           # Atualizacao automatica (25/11): o numero e o tamanho desta versao. Vai DEPOIS do
           # instalador, para ninguem ver o numero novo antes de o arquivo novo estar la.
+          # "tamanho" e o do completo (o que as versoes antigas baixam); "live" e "tela", os dos separados.
           $size = (Get-Item installer/ProjetoLive-Instalador.exe).Length
-          $json = '{"numero":${{ github.run_number }},"tamanho":' + $size + ',"commit":"${{ steps.obs.outputs.short }}"}'
+          $live = (Get-Item installer/somun-live-instalador.exe).Length
+          $tela = (Get-Item installer/somun-tela-instalador.exe).Length
+          $json = '{"numero":${{ github.run_number }},"tamanho":' + $size + ',"live":' + $live + ',"tela":' + $tela + ',"commit":"${{ steps.obs.outputs.short }}"}'
           [System.IO.File]::WriteAllText("$PWD/installer/somun-versao.json", $json)
           gh release upload $tag installer/somun-versao.json -R $repo --clobber
           if ($LASTEXITCODE -ne 0) { throw "nao deu para enviar o somun-versao.json" }

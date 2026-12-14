@@ -1,10 +1,11 @@
 /*
  * somun live: atualização automática (decidido com ela em 25/11). Só Windows por enquanto.
  *
- * O somun live e o somun tela vêm no MESMO instalador, então a atualização é uma só: o instalador
- * inteiro, publicado pelo workflow "Projeto Live: instalador" em Releases > "33.0.1-projetolive"
- * (baixa sem login), junto com "somun-versao.json" ({ numero, tamanho }). O instalador grava o
- * número dele em <pasta do somun>\somun-versao.txt.
+ * 14/12: há três instaladores (completo, só live, só tela), publicados pelo workflow "Projeto Live:
+ * instalador" em Releases > "33.0.1-projetolive" (baixa sem login), junto com "somun-versao.json"
+ * ({ numero, tamanho, live, tela }: os tamanhos do completo, do só live e do só tela). O instalador
+ * grava o número dele em <pasta do somun>\somun-versao.txt. Com o somun tela na mesma pasta, baixa o
+ * completo (ProjetoLive-Instalador.exe); sem ele, só o do live (somun-live-instalador.exe).
  *
  * - Confere 20 s depois de abrir e a cada 2 horas. Versão nova = número de lá maior que o daqui.
  * - Baixa escondido para a pasta temporária, mas NUNCA com a transmissão ou a gravação ligadas (se
@@ -67,6 +68,18 @@ std::atomic<bool> busyNow{false};
 std::atomic<bool> installing{false};
 QString readyFile; /* protegido por lock */
 
+QString baseDir()
+{
+	/* obs64.exe fica em <pasta>\OBS\bin\64bit */
+	return QDir::cleanPath(QDir(QCoreApplication::applicationDirPath()).filePath("../../.."));
+}
+
+/* O somun tela está na mesma pasta? Então a atualização é a do instalador completo. */
+bool withTela()
+{
+	return QFileInfo::exists(QDir(baseDir()).filePath("Projecao/FreeShow.exe"));
+}
+
 int localNumber()
 {
 	/* obs64.exe fica em <pasta>\OBS\bin\64bit */
@@ -108,7 +121,7 @@ void common(CURL *curl, const std::string &url)
 #endif
 }
 
-bool fetchInfo(int &numero, qint64 &tamanho)
+bool fetchInfo(int &numero, qint64 &tamanho, bool completo)
 {
 	CURL *curl = curl_easy_init();
 	if (!curl) {
@@ -128,11 +141,11 @@ bool fetchInfo(int &numero, qint64 &tamanho)
 	}
 	QJsonObject info = QJsonDocument::fromJson(QByteArray::fromStdString(answer)).object();
 	numero = info.value("numero").toInt();
-	tamanho = (qint64)info.value("tamanho").toDouble();
+	tamanho = (qint64)info.value(completo ? "tamanho" : "live").toDouble();
 	return numero > 0 && tamanho > 0;
 }
 
-bool download(const QString &part)
+bool download(const QString &part, bool completo)
 {
 	FILE *out = nullptr;
 #ifdef _WIN32
@@ -146,7 +159,8 @@ bool download(const QString &part)
 	CURL *curl = curl_easy_init();
 	bool ok = false;
 	if (curl) {
-		common(curl, std::string(BASE) + "/ProjetoLive-Instalador.exe?t=" + std::to_string(time(nullptr)));
+		const char *asset = completo ? "/ProjetoLive-Instalador.exe" : "/somun-live-instalador.exe";
+		common(curl, std::string(BASE) + asset + "?t=" + std::to_string(time(nullptr)));
 		curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, toFile);
 		curl_easy_setopt(curl, CURLOPT_WRITEDATA, out);
 		/* sem limite de tempo total (arquivo grande), mas desiste se ficar parado */
@@ -172,18 +186,27 @@ bool check()
 	/* Apaga os instaladores já usados (até a versão instalada), ~400 MB cada. */
 	QDir temp(QStandardPaths::writableLocation(QStandardPaths::TempLocation));
 	for (const QString &old : temp.entryList({"somun-atualizacao-*"}, QDir::Files)) {
-		int n = old.mid(18).section('.', 0, 0).toInt();
+		/* somun-atualizacao-<n>.exe (completo) ou -<n>-live.exe / -<n>-tela.exe */
+		QString rest = old.mid(18);
+		int digits = 0;
+		while (digits < rest.size() && rest[digits].isDigit()) {
+			digits++;
+		}
+		int n = rest.left(digits).toInt();
 		if (n > 0 && n <= mine) {
 			temp.remove(old);
 		}
 	}
 	int numero = 0;
 	qint64 tamanho = 0;
-	if (!fetchInfo(numero, tamanho) || numero <= mine) {
+	bool completo = withTela();
+	if (!fetchInfo(numero, tamanho, completo) || numero <= mine) {
 		return true;
 	}
-	QString file = QDir(QStandardPaths::writableLocation(QStandardPaths::TempLocation))
-			       .filePath(QString("somun-atualizacao-%1.exe").arg(numero));
+	QString file =
+		QDir(QStandardPaths::writableLocation(QStandardPaths::TempLocation))
+			.filePath(QString(completo ? "somun-atualizacao-%1.exe" : "somun-atualizacao-%1-live.exe")
+					  .arg(numero));
 	auto complete = [&]() {
 		return QFileInfo(file).exists() && QFileInfo(file).size() == tamanho;
 	};
@@ -192,7 +215,7 @@ bool check()
 			return false;
 		}
 		QString part = file + ".live.part";
-		bool ok = download(part);
+		bool ok = download(part, completo);
 		if (!ok || QFileInfo(part).size() != tamanho) {
 			QFile::remove(part);
 			return false;
