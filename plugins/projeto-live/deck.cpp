@@ -366,6 +366,19 @@ void handle(QTcpSocket *socket, const QByteArray &method, const QString &target,
 		}
 		return;
 	}
+	/* 14/12: o ícone "deck. LIVE" para o atalho na tela inicial do celular */
+	if (method == "GET" && path.startsWith("/icones/")) {
+		static const QStringList icons = {"deck-live-180.png", "deck-live-167.png", "deck-live-152.png",
+						  "deck-live-120.png", "deck-live-192.png", "deck-live-512.png",
+						  "deck-live-72.png", "deck-live-144.png"};
+		QString name = path.mid(8);
+		if (icons.contains(name)) {
+			serveFile(socket, "deck/icones/" + name, "image/png", "max-age=86400");
+		} else {
+			reply(socket, "404 Not Found", "text/plain", "nao achei");
+		}
+		return;
+	}
 	if (path != "/estado" && path != "/acao") {
 		reply(socket, "404 Not Found", "text/plain", "nao achei");
 		return;
