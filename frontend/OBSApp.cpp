@@ -1188,10 +1188,10 @@ void OBSApp::AppInit()
 void OBSApp::checkForUncleanShutdown()
 {
 	bool hasUncleanShutdown = crashHandler_->hasUncleanShutdown();
-	bool hasNewCrashLog = crashHandler_->hasNewCrashLog();
 
 	if (hasUncleanShutdown) {
-		UncleanLaunchAction launchAction = handleUncleanShutdown(hasNewCrashLog);
+		/* somun live (14/12): sem enviar relatório de erro para o obsproject.com */
+		UncleanLaunchAction launchAction = handleUncleanShutdown(false);
 
 		safe_mode = launchAction.useSafeMode;
 

@@ -121,6 +121,9 @@ bool obs_module_load(void)
 	bfree(local_dir);
 	bfree(cache_dir);
 #endif
+#if !defined(ENABLE_SERVICE_UPDATES)
+	(void)confirm_service_file; /* somun live: sem baixar a lista do obsproject.com */
+#endif
 
 	obs_register_service(&rtmp_common_service);
 	obs_register_service(&rtmp_custom_service);

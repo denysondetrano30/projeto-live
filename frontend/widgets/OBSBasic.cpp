@@ -1252,7 +1252,7 @@ void OBSBasic::OnFirstLoad()
 {
 	OnEvent(OBS_FRONTEND_EVENT_FINISHED_LOADING);
 
-#ifdef WHATSNEW_ENABLED
+#if 0 /* somun live (14/12): sem a janela de novidades do OBS (consultava obsproject.com) */
 	/* Attempt to load init screen if available */
 	if (cef) {
 		WhatsNewInfoThread *wnit = new WhatsNewInfoThread();
