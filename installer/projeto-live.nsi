@@ -1,4 +1,4 @@
-; Projeto Live: instalador para Windows (etapa 8).
+; somun live: instalador para Windows (antes "Projeto Live"; etapa 8).
 ;
 ; Coloca de uma vez:
 ;   - o OBS do Projeto Live (pasta "OBS")
@@ -30,7 +30,10 @@ SetCompressor /SOLID lzma
 !define NUMERO "0"
 !endif
 
-!define PRODUCT "Projeto Live"
+; 14/12 (ela): o nome visível passa a ser "somun live" (antes "Projeto Live"). A chave do registro continua
+; "ProjetoLive" (é por ela que o instalador acha a instalação que já existe).
+!define PRODUCT "somun live"
+!define PRODUCT_VELHO "Projeto Live"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\ProjetoLive"
 !define OBS_EXE "$INSTDIR\OBS\bin\64bit\obs64.exe"
 !define PROJECTION_EXE "$INSTDIR\Projecao\FreeShow.exe"
@@ -38,14 +41,14 @@ SetCompressor /SOLID lzma
 !define APPLE_DEVICES_URL "https://apps.microsoft.com/detail/9np83lwlpz9k"
 
 Name "${PRODUCT}"
-OutFile "ProjetoLive-Instalador-${VERSION}.exe"
+OutFile "somun-live-instalador-${VERSION}.exe"
 InstallDir "$PROGRAMFILES64\${PRODUCT}"
 InstallDirRegKey HKLM "${UNINSTALL_KEY}" "InstallLocation"
 RequestExecutionLevel admin
 BrandingText "${PRODUCT} ${VERSION}"
 
 !define MUI_ABORTWARNING
-!define MUI_WELCOMEPAGE_TITLE "Instalar o ${PRODUCT}"
+!define MUI_WELCOMEPAGE_TITLE "Instalar o somun"
 !define MUI_WELCOMEPAGE_TEXT "Este instalador coloca no computador:$\r$\n$\r$\n  • o somun live (transmissão, câmeras de celular, tela vertical)$\r$\n  • o somun tela (letras, Bíblia, vídeos no telão)$\r$\n$\r$\nTambém libera os dois na rede do Windows e cria os atalhos.$\r$\n$\r$\nFeche o somun live e o somun tela antes de continuar."
 !define MUI_FINISHPAGE_RUN "${OBS_EXE}"
 !define MUI_FINISHPAGE_RUN_TEXT "Abrir o somun live"
@@ -58,6 +61,8 @@ BrandingText "${PRODUCT} ${VERSION}"
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "PortugueseBR"
 
+Var PASTA_VELHA
+
 Function .onInit
 	${IfNot} ${RunningX64}
 		MessageBox MB_ICONSTOP "O ${PRODUCT} precisa do Windows de 64 bits."
@@ -66,6 +71,18 @@ Function .onInit
 	SetRegView 64
 	; Atalhos para todos os usuários do computador.
 	SetShellVarContext all
+	; Instalação que já existe (14/12): a pasta antiga "Projeto Live".
+	; - Atualização automática (/S): instala no mesmo lugar (o live/tela se abrem de novo por esse caminho).
+	; - Instalador aberto à mão: muda para "somun live" e apaga a pasta antiga no fim.
+	ReadRegStr $0 HKLM "${UNINSTALL_KEY}" "InstallLocation"
+	${If} $0 != ""
+		StrCpy $INSTDIR $0
+	${EndIf}
+	${IfNot} ${Silent}
+	${AndIf} $INSTDIR == "$PROGRAMFILES64\${PRODUCT_VELHO}"
+		StrCpy $PASTA_VELHA $INSTDIR
+		StrCpy $INSTDIR "$PROGRAMFILES64\${PRODUCT}"
+	${EndIf}
 FunctionEnd
 
 Function un.onInit
@@ -105,7 +122,7 @@ FunctionEnd
 	Pop $0
 !macroend
 
-Section "Projeto Live" SecMain
+Section "somun" SecMain
 	SectionIn RO
 
 	${If} ${Silent}
@@ -116,6 +133,15 @@ Section "Projeto Live" SecMain
 	; Versões antigas saem antes (arquivos que não existem mais na versão nova).
 	RMDir /r "$INSTDIR\OBS"
 	RMDir /r "$INSTDIR\Projecao"
+	; Pasta antiga "Projeto Live" (14/12): sai inteira, com o menu Iniciar e as regras de rede antigas.
+	${If} $PASTA_VELHA != ""
+		RMDir /r "$PASTA_VELHA"
+	${EndIf}
+	RMDir /r "$SMPROGRAMS\${PRODUCT_VELHO}"
+	nsExec::Exec 'netsh advfirewall firewall delete rule name="Projeto Live (OBS)"'
+	Pop $0
+	nsExec::Exec 'netsh advfirewall firewall delete rule name="Projeto Live (Projeção)"'
+	Pop $0
 
 	SetOutPath "$INSTDIR\OBS"
 	File /r "stage\obs\*.*"
@@ -139,10 +165,10 @@ Section "Projeto Live" SecMain
 	Delete "$DESKTOP\Projeto Live (Projeção).lnk"
 	CreateShortcut "$SMPROGRAMS\${PRODUCT}\somun tela.lnk" "${PROJECTION_EXE}"
 	CreateShortcut "$DESKTOP\somun tela.lnk" "${PROJECTION_EXE}"
-	CreateShortcut "$SMPROGRAMS\${PRODUCT}\Desinstalar o Projeto Live.lnk" "$INSTDIR\Desinstalar.exe"
+	CreateShortcut "$SMPROGRAMS\${PRODUCT}\Desinstalar o somun.lnk" "$INSTDIR\Desinstalar.exe"
 
-	!insertmacro FirewallRule "Projeto Live (OBS)" "${OBS_EXE}"
-	!insertmacro FirewallRule "Projeto Live (Projeção)" "${PROJECTION_EXE}"
+	!insertmacro FirewallRule "somun live" "${OBS_EXE}"
+	!insertmacro FirewallRule "somun tela" "${PROJECTION_EXE}"
 
 	; Número desta versão (a atualização automática compara com o das Releases).
 	FileOpen $0 "$INSTDIR\somun-versao.txt" w
@@ -150,11 +176,11 @@ Section "Projeto Live" SecMain
 	FileClose $0
 
 	WriteUninstaller "$INSTDIR\Desinstalar.exe"
-	WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayName" "${PRODUCT}"
+	WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayName" "somun live e somun tela"
 	WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayVersion" "${VERSION}"
-	WriteRegStr HKLM "${UNINSTALL_KEY}" "Publisher" "${PRODUCT}"
+	WriteRegStr HKLM "${UNINSTALL_KEY}" "Publisher" "somun"
 	WriteRegStr HKLM "${UNINSTALL_KEY}" "InstallLocation" "$INSTDIR"
-	WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayIcon" "${OBS_EXE}"
+	WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayIcon" "$INSTDIR\somun-live.ico"
 	WriteRegStr HKLM "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\Desinstalar.exe"'
 	WriteRegDWORD HKLM "${UNINSTALL_KEY}" "NoModify" 1
 	WriteRegDWORD HKLM "${UNINSTALL_KEY}" "NoRepair" 1
@@ -173,6 +199,10 @@ Function .onInstSuccess
 FunctionEnd
 
 Section "Uninstall"
+	nsExec::Exec 'netsh advfirewall firewall delete rule name="somun live"'
+	Pop $0
+	nsExec::Exec 'netsh advfirewall firewall delete rule name="somun tela"'
+	Pop $0
 	nsExec::Exec 'netsh advfirewall firewall delete rule name="Projeto Live (OBS)"'
 	Pop $0
 	nsExec::Exec 'netsh advfirewall firewall delete rule name="Projeto Live (Projeção)"'
@@ -183,6 +213,7 @@ Section "Uninstall"
 	Delete "$DESKTOP\Projeto Live (Projeção).lnk"
 	Delete "$DESKTOP\somun tela.lnk"
 	RMDir /r "$SMPROGRAMS\${PRODUCT}"
+	RMDir /r "$SMPROGRAMS\${PRODUCT_VELHO}"
 	RMDir /r "$INSTDIR\OBS"
 	RMDir /r "$INSTDIR\Projecao"
 	Delete "$INSTDIR\Desinstalar.exe"
