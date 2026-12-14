@@ -459,8 +459,9 @@ private:
 
 		QString line;
 		if (status.connected) {
-			line = QString::fromUtf8(status.camera).toHtmlEscaped() + " · " +
-			       moduleText(status.usb ? "Director.ViaUsb" : "Director.ViaWifi");
+			line = QString::fromUtf8(status.volunteer[0] ? status.volunteer : status.camera)
+				       .toHtmlEscaped() +
+			       " · " + moduleText(status.usb ? "Director.ViaUsb" : "Director.ViaWifi");
 		} else {
 			line = "<span style='color:#8a8a8a'>" + moduleText("Director.NotConnected") + "</span>";
 		}

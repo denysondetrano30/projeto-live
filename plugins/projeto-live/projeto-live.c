@@ -26,6 +26,7 @@
 #include "studio-window.h"
 #include "updater.h"
 #include "deck.h"
+#include "phone-preview.h"
 #include "stream-deck.h"
 #include "settings-window.h"
 #include "source-windows.h"
@@ -83,6 +84,7 @@ bool obs_module_load(void)
 	pl_projection_start();
 	pl_updater_load();
 	pl_deck_load();
+	pl_phone_preview_load();
 	pl_stream_deck_load();
 	pl_settings_window_load();
 	pl_source_windows_load();
@@ -103,6 +105,7 @@ void obs_module_unload(void)
 	pl_source_windows_unload();
 	pl_settings_window_unload();
 	pl_stream_deck_unload();
+	pl_phone_preview_unload();
 	pl_deck_unload();
 	pl_projection_stop();
 	pl_vertical_pan_unload();

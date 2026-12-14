@@ -95,6 +95,7 @@ struct phone_source {
 	struct pl_voice_peer *voice; /* esta câmera no intercom */
 	obs_hotkey_id private_talk_hotkey;
 	volatile bool on_air;
+	volatile bool preview; /* somun cam (14/12): está na Prévia (phone-preview.cpp) */
 
 	/* Avisos do diretor (só na thread da interface). */
 	uint32_t last_sent;
@@ -535,6 +536,7 @@ bool pl_phone_get_status(obs_source_t *source, struct pl_phone_status *status)
 	status->on_air = os_atomic_load_bool(&ps->on_air);
 	status->usb = ps->usb_mode;
 	snprintf(status->camera, sizeof(status->camera), "%s", link.camera);
+	snprintf(status->volunteer, sizeof(status->volunteer), "%s", link.volunteer);
 	status->last_sent = ps->last_sent;
 	status->last_acked = link.last_ack;
 	snprintf(status->last_text, sizeof(status->last_text), "%s", ps->last_text);
@@ -714,6 +716,7 @@ static void phone_update(void *data, obs_data_t *settings)
 	struct pl_usb_relay *old_relay = NULL;
 	if (usb_mode && !ps->usb) {
 		ps->usb = pl_usb_relay_create(obs_source_get_name(ps->source), &ps->on_air, ps->voice, ps->clock);
+		pl_usb_relay_set_preview(ps->usb, &ps->preview);
 		if (!ps->usb) {
 			blog(LOG_WARNING, "[projeto-live] Não consegui preparar o cabo USB");
 		}
@@ -731,6 +734,7 @@ static void phone_update(void *data, obs_data_t *settings)
 		pl_control_destroy(ps->control);
 		ps->control = pl_control_create(obs_source_get_name(ps->source), ps->port, ps->key, &ps->on_air,
 						ps->voice, ps->clock);
+		pl_control_set_preview(ps->control, &ps->preview);
 	}
 
 	const char *new_manual = obs_data_get_string(settings, S_MANUAL);
@@ -925,6 +929,17 @@ static obs_properties_t *phone_properties(void *data)
 	}
 
 	return props;
+}
+
+void pl_phone_set_preview(obs_source_t *source, bool preview)
+{
+	if (!pl_phone_is_source(source)) {
+		return;
+	}
+	struct phone_source *ps = obs_obj_get_data(source);
+	if (ps && os_atomic_load_bool(&ps->preview) != preview) {
+		os_atomic_set_bool(&ps->preview, preview);
+	}
 }
 
 /* A fonte entrou no Programa (o que está saindo na transmissão). */

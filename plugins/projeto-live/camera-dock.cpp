@@ -799,6 +799,10 @@ public:
 					weakWifi = false;
 					info = msg("Cameras.Reduced");
 				}
+				/* somun cam (14/12): o nome de quem está na câmera, na frente. */
+				if (status.connected && status.volunteer[0]) {
+					info = QString::fromUtf8(status.volunteer) + " · " + info;
+				}
 			}
 			obs_source_release(cam);
 		} else if (web) {

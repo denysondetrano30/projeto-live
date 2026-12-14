@@ -42,11 +42,12 @@ struct peer {
 	uint64_t last_send_ns;
 	char nonce[NONCE_CHARS + 1];
 	bool authed;
-	int sent_tally;      /* -1 = ainda não mandou, 0 = fora do ar, 1 = no ar */
+	int sent_tally;      /* -1 = ainda não mandou, 0 = fora, 1 = na prévia, 2 = no ar */
 	uint32_t sent_voice; /* número do último "VOICE" mandado (veja intercom.h) */
 	bool voice_pending;  /* ainda não mandou nenhum "VOICE" */
 	char camera[PL_CAMERA_NAME_MAX];
-	uint64_t last_time_ns; /* último "TIME" (sincronia, veja pl-clock.h) */
+	char volunteer[PL_CAMERA_NAME_MAX]; /* "WHO Ana" (14/12) */
+	uint64_t last_time_ns;              /* último "TIME" (sincronia, veja pl-clock.h) */
 };
 
 struct pl_control {
@@ -54,6 +55,7 @@ struct pl_control {
 	int port;
 	char key[KEY_MAX];
 	const volatile bool *on_air;
+	const volatile bool *preview; /* somun cam (14/12): na prévia → borda verde no app */
 	struct pl_voice_peer *voice;
 	struct pl_clock *clock;
 	pthread_t thread;
@@ -98,6 +100,8 @@ static void publish_client(struct pl_control *control, const struct peer *client
 	bool connected = client && client->sock != PL_INVALID_SOCKET;
 	control->status.connected = connected;
 	snprintf(control->status.camera, sizeof(control->status.camera), "%s", connected ? client->camera : "");
+	snprintf(control->status.volunteer, sizeof(control->status.volunteer), "%s",
+		 connected ? client->volunteer : "");
 	control->status.low_quality = false; /* o app sempre começa em Full HD */
 	/* Comando que ficou na fila sem celular não vale para o próximo que conectar. */
 	dstr_free(&control->outbox);
@@ -196,6 +200,15 @@ static bool handle_line(void *param, const char *line)
 			control->status.last_ack = id;
 		}
 		pthread_mutex_unlock(&control->mutex);
+	}
+
+	/* somun cam (14/12): o app diz quem é o voluntário ("WHO Ana"), para o nome aparecer na mesa. */
+	if (strncmp(line, "WHO ", 4) == 0) {
+		snprintf(peer->volunteer, sizeof(peer->volunteer), "%s", line + 4);
+		pthread_mutex_lock(&control->mutex);
+		snprintf(control->status.volunteer, sizeof(control->status.volunteer), "%s", line + 4);
+		pthread_mutex_unlock(&control->mutex);
+		return true;
 	}
 
 	/* Internet piorou, parte 2 (26/11): o app confirma que baixou a taxa ("QUAL LOW") ou voltou à normal. */
@@ -399,10 +412,14 @@ static void *control_thread(void *data)
 		}
 
 		if (client.sock != PL_INVALID_SOCKET) {
-			int tally = control->on_air && os_atomic_load_bool(control->on_air) ? 1 : 0;
+			int tally = control->on_air && os_atomic_load_bool(control->on_air)     ? 2
+				    : control->preview && os_atomic_load_bool(control->preview) ? 1
+												: 0;
 			bool ok = flush_outbox(control, &client, now);
 			if (ok && tally != client.sent_tally) {
-				ok = send_line(&client, tally ? "TALLY on" : "TALLY off", now);
+				/* "PREVIEW" é novo (14/12): apps antigos ignoram e continuam só com o "TALLY". */
+				ok = send_line(&client, tally == 2 ? "TALLY on" : "TALLY off", now) &&
+				     send_line(&client, tally == 1 ? "PREVIEW on" : "PREVIEW off", now);
 				client.sent_tally = tally;
 			} else if (ok && now - client.last_send_ns >= PING_INTERVAL_NS) {
 				ok = send_line(&client, "PING", now);
@@ -488,6 +505,13 @@ bool pl_control_send(struct pl_control *control, const char *line)
 	}
 	pthread_mutex_unlock(&control->mutex);
 	return connected;
+}
+
+void pl_control_set_preview(struct pl_control *control, const volatile bool *preview)
+{
+	if (control) {
+		control->preview = preview;
+	}
 }
 
 void pl_control_get_status(struct pl_control *control, struct pl_link_status *status)

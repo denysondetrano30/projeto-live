@@ -31,8 +31,9 @@ struct pl_phone_status {
 	bool on_air;
 	bool usb;
 	char camera[PL_CAMERA_NAME_MAX];
-	uint32_t last_sent;  /* número do último aviso enviado (0 = nenhum) */
-	uint32_t last_acked; /* número do último aviso que o operador confirmou */
+	char volunteer[PL_CAMERA_NAME_MAX]; /* somun cam (14/12): quem está na câmera (vazio = app antigo) */
+	uint32_t last_sent;                 /* número do último aviso enviado (0 = nenhum) */
+	uint32_t last_acked;                /* número do último aviso que o operador confirmou */
 	char last_text[PL_COMMAND_MAX + 1];
 	bool intercom; /* o celular está no intercom */
 	bool talking;  /* o operador está falando no intercom agora */
@@ -64,6 +65,9 @@ struct pl_phone_status {
 bool pl_phone_is_source(obs_source_t *source);
 
 bool pl_phone_get_status(obs_source_t *source, struct pl_phone_status *status);
+
+/* somun cam (14/12): a fonte está na Prévia → o app mostra a borda verde (veja phone-preview.cpp). */
+void pl_phone_set_preview(obs_source_t *source, bool preview);
 
 /* Manda um aviso ao celular desta fonte. Devolve o número do aviso, ou 0 se não deu. */
 uint32_t pl_phone_send_command(obs_source_t *source, const char *text);

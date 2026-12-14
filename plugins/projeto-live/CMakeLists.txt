@@ -111,6 +111,8 @@ target_sources(
     roteiro-strip.h
     deck.cpp
     deck.h
+    phone-preview.cpp
+    phone-preview.h
     stream-deck.cpp
     stream-deck.h
     settings-window.cpp

@@ -57,6 +57,9 @@ int pl_usb_relay_local_port(const struct pl_usb_relay *relay);
 bool pl_usb_relay_send(struct pl_usb_relay *relay, const char *line);
 
 /* O que o painel do diretor mostra: app conectado, nome e último "Entendi". */
+/* somun cam (14/12): a fonte está na prévia (o app mostra a borda verde). */
+void pl_usb_relay_set_preview(struct pl_usb_relay *relay, const volatile bool *preview);
+
 void pl_usb_relay_get_status(struct pl_usb_relay *relay, struct pl_link_status *status);
 
 void pl_usb_relay_destroy(struct pl_usb_relay *relay);

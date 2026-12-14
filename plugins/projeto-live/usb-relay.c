@@ -47,6 +47,7 @@ struct pl_usb_relay {
 	int local_port;
 	char *name;
 	const volatile bool *on_air;
+	const volatile bool *preview; /* somun cam (14/12): na prévia → borda verde no app */
 	struct pl_voice_peer *voice;
 	struct pl_clock *clock;
 	pthread_t thread;
@@ -576,6 +577,7 @@ static void publish(struct pl_usb_relay *relay, bool connected, const char *came
 	pthread_mutex_lock(&relay->mutex);
 	relay->status.connected = connected;
 	snprintf(relay->status.camera, sizeof(relay->status.camera), "%s", camera ? camera : "");
+	relay->status.volunteer[0] = '\0';
 	/* Comando que ficou na fila sem celular não vale para o próximo que conectar. */
 	dstr_free(&relay->outbox);
 	pthread_mutex_unlock(&relay->mutex);
@@ -594,6 +596,11 @@ static bool handle_control_line(void *param, const char *line)
 		publish(relay, true, line[10] ? line + 10 : "iPhone");
 		blog(LOG_INFO, "[projeto-live] '%s' (cabo USB): %s pronto para receber os avisos do diretor",
 		     relay->name, line + 10);
+	} else if (strncmp(line, "WHO ", 4) == 0) {
+		/* somun cam (14/12): quem é o voluntário, para o nome aparecer na mesa. */
+		pthread_mutex_lock(&relay->mutex);
+		snprintf(relay->status.volunteer, sizeof(relay->status.volunteer), "%s", line + 4);
+		pthread_mutex_unlock(&relay->mutex);
 	} else if (strncmp(line, "ACK ", 4) == 0) {
 		uint32_t id = (uint32_t)strtoul(line + 4, NULL, 10);
 		pthread_mutex_lock(&relay->mutex);
@@ -621,18 +628,22 @@ static bool flush_outbox(struct pl_usb_relay *relay, pl_socket_t control)
 
 struct tunnel {
 	pl_socket_t sock;
-	int sent_tally; /* -1 = ainda não mandou, 0 = fora do ar, 1 = no ar */
+	int sent_tally; /* -1 = ainda não mandou, 0 = fora, 1 = na prévia, 2 = no ar */
 };
 
 /* Avisa o app se esta câmera está no ar ("TALLY on" / "TALLY off"), só quando muda. */
 static bool send_tally(struct pl_usb_relay *relay, struct tunnel *tunnel)
 {
-	int tally = relay->on_air && os_atomic_load_bool(relay->on_air) ? 1 : 0;
+	int tally = relay->on_air && os_atomic_load_bool(relay->on_air)     ? 2
+		    : relay->preview && os_atomic_load_bool(relay->preview) ? 1
+									    : 0;
 	if (tunnel->sock == PL_INVALID_SOCKET || tally == tunnel->sent_tally) {
 		return true;
 	}
 	tunnel->sent_tally = tally;
-	return pl_send_line(tunnel->sock, tally ? "TALLY on" : "TALLY off");
+	/* "PREVIEW" é novo (14/12): apps antigos ignoram e continuam só com o "TALLY". */
+	return pl_send_line(tunnel->sock, tally == 2 ? "TALLY on" : "TALLY off") &&
+	       pl_send_line(tunnel->sock, tally == 1 ? "PREVIEW on" : "PREVIEW off");
 }
 
 static void close_control(struct pl_usb_relay *relay, struct tunnel *control)
@@ -854,6 +865,13 @@ bool pl_usb_relay_send(struct pl_usb_relay *relay, const char *line)
 	}
 	pthread_mutex_unlock(&relay->mutex);
 	return connected;
+}
+
+void pl_usb_relay_set_preview(struct pl_usb_relay *relay, const volatile bool *preview)
+{
+	if (relay) {
+		relay->preview = preview;
+	}
 }
 
 void pl_usb_relay_get_status(struct pl_usb_relay *relay, struct pl_link_status *status)

@@ -52,6 +52,9 @@ bool pl_control_matches(const struct pl_control *control, int port, const char *
 bool pl_control_send(struct pl_control *control, const char *line);
 
 /* O que o painel do diretor mostra: celular conectado, nome e último "Entendi". */
+/* somun cam (14/12): a fonte está na prévia (o app mostra a borda verde). */
+void pl_control_set_preview(struct pl_control *control, const volatile bool *preview);
+
 void pl_control_get_status(struct pl_control *control, struct pl_link_status *status);
 
 void pl_control_destroy(struct pl_control *control);
