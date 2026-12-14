@@ -22,6 +22,8 @@
 #include <psapi.h>
 #include <math.h>
 #include <rpc.h>
+#include <stdio.h>
+#include <string.h>
 
 #include "base.h"
 #include "platform.h"
@@ -395,10 +397,31 @@ uint64_t os_gettime_ns(void)
 	return util_mul_div64(current_time.QuadPart, 1000000000, get_clockfreq());
 }
 
+/* somun live (14/12): pasta própria, separada do OBS comum. Tudo que pede "obs-studio" (cenas, perfis,
+ * configurações, logs, plugins de fora) vai para "somun-live", em %APPDATA% e em C:\ProgramData. Assim o
+ * somun não lê as cenas nem os plugins de um OBS instalado no mesmo computador. */
+#define SOMUN_OLD_DIR "obs-studio"
+#define SOMUN_DIR "somun-live"
+
+static const char *somun_rest(const char *name)
+{
+	size_t len = sizeof(SOMUN_OLD_DIR) - 1;
+	if (name && strncmp(name, SOMUN_OLD_DIR, len) == 0 &&
+	    (name[len] == '\0' || name[len] == '/' || name[len] == '\\')) {
+		return name + len;
+	}
+	return NULL;
+}
+
 /* returns [folder]\[name] on windows */
 static int os_get_path_internal(char *dst, size_t size, const char *name, int folder)
 {
 	wchar_t path_utf16[MAX_PATH];
+	char renamed[1024];
+	const char *rest = somun_rest(name);
+	if (rest && snprintf(renamed, sizeof(renamed), SOMUN_DIR "%s", rest) < (int)sizeof(renamed)) {
+		name = renamed;
+	}
 
 	SHGetFolderPathW(NULL, folder, NULL, SHGFP_TYPE_CURRENT, path_utf16);
 
@@ -422,6 +445,11 @@ static char *os_get_path_ptr_internal(const char *name, int folder)
 	char *ptr;
 	wchar_t path_utf16[MAX_PATH];
 	struct dstr path;
+	char renamed[1024];
+	const char *rest = somun_rest(name);
+	if (rest && snprintf(renamed, sizeof(renamed), SOMUN_DIR "%s", rest) < (int)sizeof(renamed)) {
+		name = renamed;
+	}
 
 	SHGetFolderPathW(NULL, folder, NULL, SHGFP_TYPE_CURRENT, path_utf16);
 
