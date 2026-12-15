@@ -504,6 +504,26 @@ private:
 	QLabel *valor = nullptr;
 };
 
+/* 15/12 (ela): Master e Monitor também no painel Mixer da mesa — o mesmo fader da janela */
+QWidget *misturaPainel(QWidget *parent, bool monitor)
+{
+	auto *m = new Mistura(parent, msg(monitor ? "Som.Mix.Fone" : "Som.Mix.Stream"), QString(), monitor);
+	m->setFixedWidth(72);
+	auto *medidor = new QTimer(m);
+	medidor->setInterval(50);
+	int *volta = new int(0);
+	QObject::connect(medidor, &QTimer::timeout, m, [m, volta]() {
+		m->medir();
+		if (++*volta >= 5) { /* a cada 250 ms acompanha o que mudou na janela */
+			*volta = 0;
+			m->atualizar();
+		}
+	});
+	QObject::connect(m, &QObject::destroyed, [volta]() { delete volta; });
+	medidor->start();
+	return m;
+}
+
 class JanelaSom : public QDialog {
 public:
 	explicit JanelaSom(QWidget *parent) : QDialog(parent)
@@ -1019,6 +1039,11 @@ private:
 QPointer<JanelaSom> aberta;
 
 } // namespace
+
+QWidget *pl_mistura_painel(QWidget *parent, bool monitor)
+{
+	return misturaPainel(parent, monitor);
+}
 
 void pl_janela_som_open(QWidget *parent)
 {

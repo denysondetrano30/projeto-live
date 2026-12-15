@@ -43,6 +43,8 @@
 #include <QHBoxLayout>
 #include <QHideEvent>
 #include <QLabel>
+#include <QMenu>
+#include <QWidgetAction>
 #include <QMetaObject>
 #include <QMouseEvent>
 #include <QPaintEvent>
@@ -509,11 +511,11 @@ double smoother(double t)
 	return t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
 }
 
-/* O fader guarda de 1 a 100 (sem nada guardado, 50). */
+/* O fader guarda de 1 a 100 (sem nada guardado, 30: ela, 15/12, achou rápido). */
 int speedValue()
 {
 	int value = pl_vertical_pref_int(PREF_SPEED);
-	return value > 0 ? std::min(value, 100) : 50;
+	return value > 0 ? std::min(value, 100) : 30;
 }
 
 /* Quanto do caminho anda por segundo: de bem devagar (uns 16 s) a rápido (pouco mais de 1 s). */
@@ -870,7 +872,40 @@ private:
 		button->setToolTip(msg("Pan.ArrowHint"));
 		connect(button, &QPushButton::pressed, this, [direction]() { pressDirection(direction); });
 		connect(button, &QPushButton::released, this, [direction]() { releaseDirection(direction); });
+		/* 15/12 (ela): botão direito nas setinhas = fader de velocidade */
+		button->setContextMenuPolicy(Qt::CustomContextMenu);
+		connect(button, &QWidget::customContextMenuRequested, this,
+			[this, button](const QPoint &pos) { speedMenu(button->mapToGlobal(pos)); });
 		return button;
+	}
+
+	void speedMenu(const QPoint &where)
+	{
+		QMenu menu(this);
+		auto *box = new QWidget(&menu);
+		auto *row = new QHBoxLayout(box);
+		row->setContentsMargins(12, 8, 12, 8);
+		row->setSpacing(8);
+		auto *title = new QLabel(msg("Pan.Speed"), box);
+		row->addWidget(title);
+		auto *speed = new QSlider(Qt::Horizontal, box);
+		speed->setFocusPolicy(Qt::NoFocus);
+		speed->setRange(1, 100);
+		speed->setValue(speedValue());
+		speed->setFixedWidth(160);
+		row->addWidget(speed);
+		auto *value = new QLabel(QString("%1%").arg(speed->value()), box);
+		value->setMinimumWidth(40);
+		value->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+		row->addWidget(value);
+		connect(speed, &QSlider::valueChanged, box, [value](int v) {
+			pl_vertical_set_pref_int(PREF_SPEED, v);
+			value->setText(QString("%1%").arg(v));
+		});
+		auto *action = new QWidgetAction(&menu);
+		action->setDefaultWidget(box);
+		menu.addAction(action);
+		menu.exec(where);
 	}
 
 	void refresh()

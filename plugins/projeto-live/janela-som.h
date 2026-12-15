@@ -14,4 +14,5 @@
 #ifdef __cplusplus
 class QWidget;
 void pl_janela_som_open(QWidget *parent);
+QWidget *pl_mistura_painel(QWidget *parent, bool monitor);
 #endif

@@ -1708,6 +1708,13 @@ public:
 			divisa->setStyleSheet(QString("background: %1;").arg(SOMUN_LINE));
 			meio->addWidget(divisa);
 			meio->addWidget(area, 1);
+			/* 15/12 (ela): Master e Monitor à direita, os mesmos da janela Mixer */
+			auto *divisa2 = new QFrame(this);
+			divisa2->setFixedWidth(1);
+			divisa2->setStyleSheet(QString("background: %1;").arg(SOMUN_LINE));
+			meio->addWidget(divisa2);
+			meio->addWidget(pl_mistura_painel(this, false));
+			meio->addWidget(pl_mistura_painel(this, true));
 			outer->addLayout(meio, 1);
 		} else {
 			outer->addWidget(area, 1);

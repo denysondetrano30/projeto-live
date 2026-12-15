@@ -75,6 +75,7 @@
 #include <QShowEvent>
 #include <QSize>
 #include <QString>
+#include <QApplication>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QWidget>
@@ -2073,6 +2074,24 @@ void transitionFromAnywhere()
 }
 bool started = false;
 
+/* Volta para a transição escolhida quando o corte terminar (tenta por até 2 s). */
+static void voltarTransicao(obs_weak_source_t *quer, int tentativa)
+{
+	obs_source_t *saida = obs_get_output_source(0);
+	bool ocupada = saida && obs_transition_is_active(saida);
+	obs_source_release(saida);
+	if (ocupada && tentativa < 100) {
+		QTimer::singleShot(20, qApp, [quer, tentativa]() { voltarTransicao(quer, tentativa + 1); });
+		return;
+	}
+	obs_source_t *fonte = obs_weak_source_get_source(quer);
+	obs_weak_source_release(quer);
+	if (fonte) {
+		obs_frontend_set_current_transition(fonte);
+		obs_source_release(fonte);
+	}
+}
+
 /* CORTAR: troca na hora, sem a transição. Usa a transição "Cortar" do OBS só para este corte e
  * volta para a transição escolhida logo depois (no OBS isso tudo acontece de uma vez). */
 void StudioWindow::cutNow()
@@ -2095,7 +2114,9 @@ void StudioWindow::cutNow()
 	if (cut && current && cut != current) {
 		obs_frontend_set_current_transition(cut);
 		obs_frontend_preview_program_trigger_transition();
-		obs_frontend_set_current_transition(current);
+		/* 15/12 (ela): o OBS não troca a transição enquanto o corte ainda está acontecendo, então a
+		 * escolhida (ex.: Esmaecer) ficava trocada por "Cortar". Volta para ela assim que o corte acaba. */
+		voltarTransicao(obs_source_get_weak_source(current), 0);
 	} else {
 		obs_frontend_preview_program_trigger_transition();
 	}
