@@ -24,6 +24,7 @@
 
 #include "qrcodegen.h"
 #include "webcam-source.h"
+#include "color-mode.h"
 
 #include <obs-module.h>
 #include <util/bmem.h>
@@ -65,6 +66,8 @@ extern "C" {
 #define S_CODE "pair_code"
 #define S_LINK "pair_link"
 #define S_NEW_CODE "new_code"
+#define S_COR "somun_cor" /* 14/12: frio | quente (veja color-mode.cpp) */
+#define S_LUZ "somun_luz" /* escuro | claro */
 
 namespace {
 
@@ -522,7 +525,8 @@ enum class Status { Waiting, NoAccount, Network, Connecting, Connected, Left, Fa
 
 struct WebCam {
 	obs_source_t *source = nullptr;
-	std::mutex mutex; /* code, session */
+	int cor = 0, luz = 0; /* o que está no filtro de cor (só na linha do programa) */
+	std::mutex mutex;     /* code, session */
 	std::string code;
 	std::shared_ptr<Session> session;
 	std::thread worker;
@@ -1179,6 +1183,13 @@ void webcamRenamed(void *data, calldata_t *)
 void webcamUpdate(void *data, obs_data_t *settings)
 {
 	WebCam *cam = static_cast<WebCam *>(data);
+	int cor = (int)obs_data_get_int(settings, S_COR);
+	int luz = (int)obs_data_get_int(settings, S_LUZ);
+	if (cor != cam->cor || luz != cam->luz) {
+		cam->cor = cor;
+		cam->luz = luz;
+		pl_cor_apply(cam->source, cor, luz);
+	}
 	std::string code = obs_data_get_string(settings, S_CODE);
 	{
 		std::lock_guard<std::mutex> lock(cam->mutex);
@@ -1199,6 +1210,8 @@ void *webcamCreate(obs_data_t *settings, obs_source_t *source)
 	WebCam *cam = new WebCam();
 	cam->source = source;
 	cam->code = obs_data_get_string(settings, S_CODE);
+	cam->cor = (int)obs_data_get_int(settings, S_COR);
+	cam->luz = (int)obs_data_get_int(settings, S_LUZ);
 	obs_source_set_async_unbuffered(source, true);
 	signal_handler_connect(obs_source_get_signal_handler(source), "rename", webcamRenamed, cam);
 	cam->worker = std::thread(work, cam);
@@ -1250,6 +1263,9 @@ obs_properties_t *webcamProperties(void *data)
 	}
 	obs_properties_add_text(props, S_LINK, (std::string(PAGE_URL) + code).c_str(), OBS_TEXT_INFO);
 	obs_properties_add_button(props, S_NEW_CODE, obs_module_text("WebCam.NewCode"), newCodeClicked);
+	/* A janela de propriedades do somun desenha estes dois como faders com palavras. */
+	obs_properties_add_int_slider(props, S_COR, obs_module_text("WebCam.Cor"), -100, 100, 1);
+	obs_properties_add_int_slider(props, S_LUZ, obs_module_text("WebCam.Luz"), -PL_COR_LUZ_MAX, PL_COR_LUZ_MAX, 1);
 	return props;
 }
 

@@ -90,7 +90,6 @@
 #include "artes.h"
 #include "audio-dock.h"
 #include "camera-dock.h"
-#include "color-mode.h"
 #include "director-dock.h"
 #include "multistream.h"
 #include "stream-dock.h"
@@ -1276,14 +1275,6 @@ public:
 		rightLayout = right;
 		middleLayout = middle;
 
-		/* Modo Cor com um monitor só: cobre o meio da mesa até clicar em "sair". */
-		colorPanel = pl_color_panel_create(this, [this]() {
-			colorHere = false;
-			refresh();
-		});
-		colorPanel->setVisible(false);
-		right->addWidget(colorPanel, 8);
-
 		/* Entradas: a mesma lista do painel do OBS (outra cópia, que mostra as mesmas cenas). Com o
 		 * Acompanhar ligado no monitor 2, elas ficam só lá. */
 		/* Artes: a barra das peças "No programa" (logo, QR code, letterbox), por cima de tudo que vai
@@ -1460,20 +1451,6 @@ public:
 
 private:
 	/* O "⋯": tudo do OBS que não precisa ficar na tela. */
-public:
-	/* 09/12: o painel Cor das câmeras (antes no menu ⋯, agora em Sobreposições) */
-	void toggleColor()
-	{
-		if (watchingNow) {
-			return; /* com o Acompanhar, a Cor mora no monitor 2 */
-		}
-		colorHere = !colorHere;
-		refresh();
-		raise();
-		activateWindow();
-	}
-
-private:
 	void showMoreMenu()
 	{
 		/* 09/12 (desenho aprovado por ela): grupos, sem parênteses, atalho em cinza à direita. A Cor das
@@ -1495,7 +1472,6 @@ private:
 		menu.addSeparator();
 
 		QAction *artes = menu.addAction(msg("Studio.ArtesMenu"));
-		QAction *color = nullptr; /* saiu do menu (09/12) */
 		QAction *transitions = menu.addAction(msg("Studio.TransitionsMenu"));
 		QAction *virtualCam = menu.addAction(msg("Studio.VirtualCam"));
 		virtualCam->setCheckable(true);
@@ -1541,9 +1517,6 @@ private:
 			pl_talk_key_choose(this);
 		} else if (chosen == artes) {
 			pl_artes_open_editor(this);
-		} else if (color && chosen == color) {
-			colorHere = color->isChecked();
-			refresh();
 		} else if (chosen == transitions) {
 			pl_transitions_dialog_show(this);
 		} else if (chosen == studio) {
@@ -1578,18 +1551,10 @@ private:
 
 		/* Monitor 2: o Acompanhar aparece quando há dois monitores e ele está ligado. */
 		bool watching = pl_watch_update(this);
-		watchingNow = watching;
-		if (watching) {
-			colorHere = false; /* com dois monitores, o modo Cor mora no monitor 2 */
-		}
-		if (colorPanel->isHidden() == colorHere) {
-			colorPanel->setVisible(colorHere);
-		}
-		/* Com o Acompanhar, a imagem fica só no monitor 2; com o modo Cor, ele cobre o meio da mesa. */
-		bool imagesAway = watching || colorHere;
-		/* No modo Cor o meio (vazio) não guarda lugar: o painel ocupa a altura toda. Com o Acompanhar,
-		 * o meio é do Som e das Artes. */
-		rightLayout->setStretchFactor(middleLayout, (colorHere || watching) ? 0 : 5);
+		/* Com o Acompanhar, a imagem fica só no monitor 2. */
+		bool imagesAway = watching;
+		/* Com o Acompanhar, o meio é do Som e das Artes. */
+		rightLayout->setStretchFactor(middleLayout, watching ? 0 : 5);
 		/* Com o Acompanhar, as entradas ficam só no monitor 2 (as duas telas não repetem nada). */
 		if (entries->isHidden() == !imagesAway) {
 			entries->setVisible(!imagesAway);
@@ -1701,9 +1666,6 @@ private:
 		artesBar->setVisible(!watching);
 		/* Com o Acompanhar o meio (vazio) das telas não guarda lugar: a coluna do Som e das Artes ocupa. */
 		rightLayout->setStretchFactor(centerColumn, watching ? 1 : 0);
-		if (!colorHere) {
-			rightLayout->setStretchFactor(middleLayout, watching ? 0 : 5);
-		}
 	}
 
 	/* Tempo de uma saída (transmissão ou gravação) pelos quadros que ela já mandou. */
@@ -2066,7 +2028,6 @@ private:
 	QAction *sourcesAction = nullptr;
 	SourcesPanel *sources = nullptr;
 	SourcesPanel *sourcesColumn = nullptr;
-	QWidget *colorPanel = nullptr;
 	QWidget *panHolder = nullptr;
 	QWidget *artesBar = nullptr;
 	QFrame *soundFrame = nullptr;
@@ -2077,8 +2038,6 @@ private:
 	int soundPlace = -1;
 	QVBoxLayout *rightLayout = nullptr;
 	QHBoxLayout *middleLayout = nullptr;
-	bool colorHere = false;
-	bool watchingNow = false;
 	int streamShownLive = -1;
 	int recordShown = -1;
 	QWidget *verticalHolder = nullptr;
@@ -2204,13 +2163,6 @@ void pl_studio_cut()
 }
 
 /* 02/12: a central de comandos (somun-central.cpp) chama a transição por aqui. */
-void pl_studio_color_toggle()
-{
-	if (studioWindow) {
-		studioWindow->toggleColor();
-	}
-}
-
 void pl_studio_transition()
 {
 	transitionFromAnywhere();

@@ -24,6 +24,7 @@
  */
 
 #include "artes.h"
+#include "biblioteca.h"
 #include "studio-window.h"
 
 #include <obs-frontend-api.h>
@@ -1433,6 +1434,153 @@ protected:
 	}
 };
 
+/* ------------------------------------------------------------------------- */
+/* O Look nas Sobreposições (14/12, pedido 09: saiu do modo Cor)              */
+
+/* O menu do Look: os LUTs da biblioteca, "Adicionar LUT…", a intensidade e remover. */
+void lookMenu(QWidget *parent, const QPoint &where)
+{
+	QMenu menu(parent);
+	QString current = QFileInfo(QString::fromStdString(lookFile)).absoluteFilePath();
+	std::vector<std::pair<QAction *, QString>> files;
+	for (const PlBibItem &item : pl_bib_lista(PL_BIB_LUT)) {
+		QAction *action = menu.addAction(item.nome);
+		action->setCheckable(true);
+		action->setChecked(!lookFile.empty() && item.caminho.compare(current, Qt::CaseInsensitive) == 0);
+		files.push_back({action, item.caminho});
+	}
+	if (!menu.isEmpty()) {
+		menu.addSeparator();
+	}
+	QAction *add = menu.addAction(msg("Bib.AddLut"));
+	QAction *amount = nullptr;
+	QAction *remove = nullptr;
+	if (!lookFile.empty()) {
+		menu.addSeparator();
+		amount = menu.addAction(msg("Artes.LookAmountMenu").arg(lookAmount));
+		remove = menu.addAction(msg("Artes.LookRemove"));
+	}
+	QAction *chosen = menu.exec(where);
+	if (!chosen) {
+		return;
+	}
+	QString file;
+	if (chosen == add) {
+		file = pl_bib_adicionar(PL_BIB_LUT, parent);
+	} else if (chosen == amount) {
+		bool ok = false;
+		int value = QInputDialog::getInt(parent, msg("Artes.Look"), msg("Artes.LookAmount"), lookAmount, 0, 100,
+						 5, &ok);
+		if (ok) {
+			lookAmount = value;
+		}
+	} else if (chosen == remove) {
+		lookFile.clear();
+		lookOn = false;
+	} else {
+		for (auto &entry : files) {
+			if (entry.first == chosen) {
+				file = entry.second;
+			}
+		}
+	}
+	if (!file.isEmpty()) {
+		lookFile = file.toUtf8().constData();
+		lookOn = true;
+	}
+	notifyBars(true);
+}
+
+/* O botão do Look, sempre o primeiro: "Look" sem LUT (clique escolhe), "Look · nome" com LUT (clique
+ * ativa/desativa, vermelho com bolinha quando está no ar). Botão direito: o menu. */
+class LookButton : public QWidget {
+public:
+	LookButton(QWidget *parent, bool big) : QWidget(parent), big(big)
+	{
+		setCursor(Qt::PointingHandCursor);
+		setToolTip(msg("Artes.LookHint"));
+		if (big) {
+			setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+			setFixedHeight(56);
+			QFont larger = font();
+			larger.setPointSizeF(larger.pointSizeF() + 1.5);
+			setFont(larger);
+		} else {
+			setMinimumHeight(34);
+		}
+	}
+
+	QSize sizeHint() const override
+	{
+		QFontMetrics metrics(font());
+		return QSize(metrics.horizontalAdvance(text()) + 40, big ? 56 : 34);
+	}
+
+protected:
+	QString text() const
+	{
+		if (lookFile.empty()) {
+			return msg("Artes.Look");
+		}
+		return msg("Artes.Look") + QString::fromUtf8(" · ") +
+		       QFileInfo(QString::fromStdString(lookFile)).completeBaseName();
+	}
+
+	void paintEvent(QPaintEvent *) override
+	{
+		QPainter painter(this);
+		painter.setRenderHint(QPainter::Antialiasing);
+		QRectF box = QRectF(rect()).adjusted(1, 1, -1, -1);
+		bool on = lookOn && !lookFile.empty();
+		painter.setPen(Qt::NoPen);
+		painter.setBrush(QColor(SOMUN_PANEL2));
+		painter.drawRoundedRect(box, 6, 6);
+		painter.setBrush(Qt::NoBrush);
+		painter.setPen(QPen(on ? QColor(SOMUN_RED) : QColor(SOMUN_LINE2), 1.5));
+		painter.drawRoundedRect(box, 6, 6);
+		int x = 12;
+		if (big || on) {
+			double size = big ? 10 : 8;
+			painter.setPen(Qt::NoPen);
+			painter.setBrush(on ? QColor(SOMUN_RED) : QColor(SOMUN_LINE2));
+			painter.drawEllipse(QRectF(big ? 18 : 10, height() / 2.0 - size / 2, size, size));
+			x = big ? 40 : 24;
+		}
+		painter.setPen(on ? QColor(SOMUN_TEXT) : QColor(SOMUN_GRAY2));
+		painter.drawText(QRect(x, 0, width() - x - 8, height()), Qt::AlignVCenter | Qt::AlignLeft,
+				 painter.fontMetrics().elidedText(text(), Qt::ElideRight, width() - x - 8));
+	}
+
+	void mouseReleaseEvent(QMouseEvent *event) override
+	{
+		if (event->button() != Qt::LeftButton || !rect().contains(event->position().toPoint())) {
+			return;
+		}
+		if (lookFile.empty()) {
+			openMenu(mapToGlobal(QPoint(0, height())));
+			return;
+		}
+		lookOn = !lookOn;
+		notifyBars(false);
+	}
+
+	void contextMenuEvent(QContextMenuEvent *event) override
+	{
+		openMenu(event->globalPos());
+		event->accept();
+	}
+
+private:
+	void openMenu(const QPoint &where)
+	{
+		QWidget *parent = window();
+		/* Na fila: o menu pode refazer a barra (e apagar este botão). */
+		QTimer::singleShot(0, parent, [where, parent]() { lookMenu(parent, where); });
+	}
+
+	bool big = false;
+};
+
 class ArtsBar : public QWidget {
 public:
 	explicit ArtsBar(QWidget *parent, bool asGrid = false) : QWidget(parent), asGrid(asGrid)
@@ -1448,6 +1596,8 @@ public:
 		title->setObjectName("somunPanelTitle");
 		title->setToolTip(msg("Artes.TitleHint"));
 		row->addWidget(title);
+		lookButton = new LookButton(this, false);
+		row->addWidget(lookButton);
 		plus = new QPushButton("+", this);
 		plus->setFixedSize(34, 34);
 		plus->setFocusPolicy(Qt::NoFocus);
@@ -1481,6 +1631,9 @@ public:
 		grid->setColumnStretch(1, 1);
 		outer->addLayout(grid);
 		outer->addStretch(1);
+		/* O Look é o primeiro, na largura toda (vale sobre tudo que vai ao ar). */
+		lookButton = new LookButton(this, true);
+		grid->addWidget(lookButton, 0, 0, 1, 2);
 		addTile = new AddTile(this);
 		addTile->onClick = [this]() {
 			addMenu(window(), addTile->mapToGlobal(QPoint(0, addTile->height())));
@@ -1506,11 +1659,13 @@ public:
 					continue;
 				}
 				auto *button = new ArtButton(this, piece->id, true);
-				grid->addWidget(button, index / 2, index % 2);
+				grid->addWidget(button, 1 + index / 2, index % 2);
 				buttons.push_back(button);
 				index++;
 			}
-			grid->addWidget(addTile, index / 2, index % 2);
+			grid->addWidget(addTile, 1 + index / 2, index % 2);
+			lookButton->updateGeometry();
+			lookButton->update();
 			return;
 		}
 		for (ArtButton *button : buttons) {
@@ -1519,7 +1674,9 @@ public:
 			button->deleteLater();
 		}
 		buttons.clear();
-		int index = 1; /* depois do título */
+		lookButton->updateGeometry();
+		lookButton->update();
+		int index = 2; /* depois do título e do Look */
 		for (auto &piece : pieces) {
 			if (!piece->pinned) {
 				continue;
@@ -1532,6 +1689,7 @@ public:
 
 	void repaintButtons()
 	{
+		lookButton->update();
 		for (ArtButton *button : buttons) {
 			button->update();
 		}
@@ -1543,6 +1701,7 @@ private:
 	QGridLayout *grid = nullptr;
 	AddTile *addTile = nullptr;
 	QPushButton *plus = nullptr;
+	LookButton *lookButton = nullptr;
 	std::vector<ArtButton *> buttons;
 };
 
@@ -1985,15 +2144,6 @@ public:
 		side->addWidget(empty);
 		buildWherePanel(side);
 		buildTextPanel(side);
-		/* 09/12 (ela): a Cor das câmeras mora aqui, junto do que vai por cima do PGM */
-		auto *cor = new QPushButton(msg("Studio.ColorMenu"), this);
-		cor->setAutoDefault(false);
-		/* 10/12 (ela: "o Cor abre por trás"): o painel Cor fica na janela principal — esta sai da frente */
-		connect(cor, &QPushButton::clicked, this, [this]() {
-			close();
-			pl_studio_color_toggle();
-		});
-		side->addWidget(cor);
 		auto *add = new QPushButton(msg("Artes.Add"), this);
 		somun_make_primary(add);
 		connect(add, &QPushButton::clicked, this,
@@ -2585,7 +2735,7 @@ void pl_artes_open_editor(QWidget *parent)
 	openEditorFor(parent, std::string());
 }
 
-/* O Look é configurado no modo Cor (color-mode.cpp). */
+/* O Look (botão nas Sobreposições; a biblioteca pergunta se o LUT está em uso). */
 QString pl_look_file(void)
 {
 	return QString::fromStdString(lookFile);

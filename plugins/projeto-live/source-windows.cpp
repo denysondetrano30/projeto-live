@@ -23,6 +23,7 @@
 
 #include "source-windows.h"
 #include "somun-style.h"
+#include "color-mode.h"
 
 #include <obs-frontend-api.h>
 #include <obs-module.h>
@@ -78,7 +79,7 @@ QWidget *obsWindow()
 	return static_cast<QWidget *>(obs_frontend_get_main_window());
 }
 
-const char *const COLOR_FILTER_ID = "somun_cor_filter"; /* do modo Cor (color-mode.cpp) */
+const char *const COLOR_FILTER_ID = "somun_cor_filter"; /* a cor do Celular sem app (color-mode.cpp) */
 
 /* ---------- O principal de cada tipo (aprovado por ela 01/12) ---------- */
 
@@ -510,6 +511,11 @@ private:
 			changed(p, s);
 			obs_data_release(s);
 		};
+		/* 14/12: a cor do Celular sem app (frio | quente, escuro | claro; dois cliques zeram). */
+		if (strcmp(name, "somun_cor") == 0 || strcmp(name, "somun_luz") == 0) {
+			addRow(p, column, pl_cor_fader_create(nullptr, strcmp(name, "somun_luz") == 0, value, setInt));
+			return;
+		}
 		if (obs_property_int_type(p) == OBS_NUMBER_SLIDER) {
 			auto *wrap = new QWidget();
 			auto *h = new QHBoxLayout(wrap);
@@ -1282,7 +1288,7 @@ const QuickFilter quickFilters[] = {
 	{"compressor_filter", "SourceWin.FilterCompressor", true},
 };
 
-/* Filtros que são nossos por dentro (modo Cor, Look) não aparecem na lista.
+/* Filtros que são nossos por dentro (cor do Celular sem app, Look) não aparecem na lista.
  * (Não dá para usar obs_obj_is_private: o programa marca TODO filtro como privado.) */
 bool isOurInternal(obs_source_t *filter)
 {
