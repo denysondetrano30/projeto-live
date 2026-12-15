@@ -253,18 +253,22 @@ FunctionEnd
 
 ; Câmera virtual própria do somun ("somun live" no Meet/Zoom): registra (ou, com /u, tira) as duas
 ; versões da peça (64 e 32 bits). Sem isso o Meet usava a câmera virtual do OBS comum.
-!define VCAM_DIR "$INSTDIR\OBS\data\obs-plugins\win-dshow"
-!macro CameraVirtual OPCAO
-	${If} ${FileExists} "${VCAM_DIR}\obs-virtualcam-module64.dll"
+; A peça fica em OBS\core\win-dshow\data (OBS 33+) ou, antes, em OBS\data\obs-plugins\win-dshow.
+!macro CameraVirtualEm DIR OPCAO
+	${If} ${FileExists} "${DIR}\obs-virtualcam-module64.dll"
 		${If} ${FileExists} "$WINDIR\Sysnative\regsvr32.exe"
-			nsExec::Exec '"$WINDIR\Sysnative\regsvr32.exe" /s ${OPCAO} "${VCAM_DIR}\obs-virtualcam-module64.dll"'
+			nsExec::Exec '"$WINDIR\Sysnative\regsvr32.exe" /s ${OPCAO} "${DIR}\obs-virtualcam-module64.dll"'
 		${Else}
-			nsExec::Exec '"$SYSDIR\regsvr32.exe" /s ${OPCAO} "${VCAM_DIR}\obs-virtualcam-module64.dll"'
+			nsExec::Exec '"$SYSDIR\regsvr32.exe" /s ${OPCAO} "${DIR}\obs-virtualcam-module64.dll"'
 		${EndIf}
 	${EndIf}
-	${If} ${FileExists} "${VCAM_DIR}\obs-virtualcam-module32.dll"
-		nsExec::Exec '"$SYSDIR\regsvr32.exe" /s ${OPCAO} "${VCAM_DIR}\obs-virtualcam-module32.dll"'
+	${If} ${FileExists} "${DIR}\obs-virtualcam-module32.dll"
+		nsExec::Exec '"$SYSDIR\regsvr32.exe" /s ${OPCAO} "${DIR}\obs-virtualcam-module32.dll"'
 	${EndIf}
+!macroend
+!macro CameraVirtual OPCAO
+	!insertmacro CameraVirtualEm "$INSTDIR\OBS\core\win-dshow\data" "${OPCAO}"
+	!insertmacro CameraVirtualEm "$INSTDIR\OBS\data\obs-plugins\win-dshow" "${OPCAO}"
 !macroend
 
 Section "somun" SecMain
