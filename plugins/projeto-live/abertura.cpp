@@ -18,6 +18,7 @@
 #include <util/config-file.h>
 
 #include <algorithm>
+#include <cstring>
 
 #include <QApplication>
 #include <QDialog>
@@ -488,8 +489,10 @@ private:
 			return;
 		}
 		atual = i;
-		titulo->setText(msg(PASSOS[i].titulo));
-		texto->setText(msg(PASSOS[i].texto));
+		/* sem modo estúdio a tela grande é o próprio No ar */
+		bool semPrevia = strcmp(PASSOS[i].peca, "previa") == 0 && !obs_frontend_preview_program_mode_active();
+		titulo->setText(msg(semPrevia ? "Tour.ProgramTitle" : PASSOS[i].titulo));
+		texto->setText(msg(semPrevia ? "Tour.Program" : PASSOS[i].texto));
 		bool ultimo = true;
 		for (int j = i + 1; j < N_PASSOS; j++) {
 			if (achar(PASSOS[j].peca)) {
