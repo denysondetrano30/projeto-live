@@ -271,6 +271,20 @@ FunctionEnd
 	!insertmacro CameraVirtualEm "$INSTDIR\OBS\data\obs-plugins\win-dshow" "${OPCAO}"
 !macroend
 
+; 16/12: a câmera virtual aberta no Chrome/Meet/Zoom prende a peça e o instalador parava com
+; "Erro ao abrir o arquivo pra gravação". Peça presa não se apaga, mas se muda de nome: vai para
+; $INSTDIR\velho e sai no próximo instalador (quando já não estiver presa).
+!macro TirarPresa ARQ SUFIXO
+	${If} ${FileExists} "${ARQ}"
+		Delete "${ARQ}"
+		${If} ${FileExists} "${ARQ}"
+			CreateDirectory "$INSTDIR\velho"
+			System::Call 'kernel32::GetTickCount()i.r9'
+			Rename "${ARQ}" "$INSTDIR\velho\$9-${SUFIXO}.dll"
+		${EndIf}
+	${EndIf}
+!macroend
+
 Section "somun" SecMain
 	SectionIn RO
 
@@ -295,6 +309,11 @@ Section "somun" SecMain
 		${If} ${Silent}
 			!insertmacro CloseApp "obs64.exe"
 		${EndIf}
+		RMDir /r "$INSTDIR\velho"
+		!insertmacro TirarPresa "$INSTDIR\OBS\core\win-dshow\data\obs-virtualcam-module64.dll" "a64"
+		!insertmacro TirarPresa "$INSTDIR\OBS\core\win-dshow\data\obs-virtualcam-module32.dll" "a32"
+		!insertmacro TirarPresa "$INSTDIR\OBS\data\obs-plugins\win-dshow\obs-virtualcam-module64.dll" "b64"
+		!insertmacro TirarPresa "$INSTDIR\OBS\data\obs-plugins\win-dshow\obs-virtualcam-module32.dll" "b32"
 		; Versão antiga sai antes (arquivos que não existem mais na versão nova).
 		RMDir /r "$INSTDIR\OBS"
 		SetOutPath "$INSTDIR\OBS"
@@ -410,6 +429,7 @@ Section "Uninstall"
 	!insertmacro CameraVirtual "/u"
 	RMDir /r "$INSTDIR\OBS"
 	RMDir /r "$INSTDIR\Projecao"
+	RMDir /r "$INSTDIR\velho"
 	Delete "$INSTDIR\Desinstalar.exe"
 	Delete "$INSTDIR\somun-versao.txt"
 	Delete "$INSTDIR\somun-live.ico"
