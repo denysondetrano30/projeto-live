@@ -1701,12 +1701,11 @@ public:
 			auto *meio = new QHBoxLayout();
 			meio->setContentsMargins(0, 0, 0, 0);
 			meio->setSpacing(12);
+			/* 16/12 (ela): no painel só o digital (vídeo, tela, som do computador, programas) e,
+			 * fixos à direita, Master e Monitor. A faixa "Canais" sai da tela, mas continua existindo
+			 * por dentro (o mudo automático dos canais com vídeo no ar continua valendo). */
 			mesa = new MesaCard(this);
-			meio->addWidget(mesa);
-			auto *divisa = new QFrame(this);
-			divisa->setFixedWidth(1);
-			divisa->setStyleSheet(QString("background: %1;").arg(SOMUN_LINE));
-			meio->addWidget(divisa);
+			mesa->hide();
 			meio->addWidget(area, 1);
 			/* 15/12 (ela): Master e Monitor à direita, os mesmos da janela Mixer */
 			auto *divisa2 = new QFrame(this);
