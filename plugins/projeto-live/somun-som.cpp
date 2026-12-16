@@ -15,7 +15,9 @@
 #include <obs-module.h>
 #include <util/platform.h>
 
+#ifdef _WIN32
 #include <windows.h>
+#endif
 
 #include <algorithm>
 #include <cctype>
@@ -343,6 +345,11 @@ static std::vector<std::string> placasDoWindows()
 {
 	static const char *ignorar[] = {"ASIO DirectX Full Duplex", "ASIO Multimedia Driver", "Realtek ASIO"};
 	std::vector<std::string> nomes;
+#ifndef _WIN32
+	/* Mac (beta 16/12): placa ASIO é só do Windows; no Mac a lista fica vazia por enquanto */
+	(void)ignorar;
+	return nomes;
+#else
 	HKEY raiz = nullptr;
 	if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, "SOFTWARE\\ASIO", 0, KEY_READ, &raiz) != ERROR_SUCCESS) {
 		return nomes;
@@ -373,6 +380,7 @@ static std::vector<std::string> placasDoWindows()
 	}
 	RegCloseKey(raiz);
 	return nomes;
+#endif
 }
 
 size_t pl_som_placas_total(void)
