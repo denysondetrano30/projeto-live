@@ -1259,6 +1259,20 @@ bool pl_account_roteiro(PLRoteiro &out)
 	return true;
 }
 
+bool pl_account_logged_in()
+{
+	return hub && hub->loggedIn();
+}
+
+void pl_account_sign_in(const QString &mail, const QString &password, std::function<void(QString)> done)
+{
+	if (!hub) {
+		done(msg("Account.ErrOther"));
+		return;
+	}
+	hub->signIn(mail, password, done);
+}
+
 QWidget *pl_account_badge_create(QWidget *parent)
 {
 	return hub ? new Badge(parent) : nullptr;

@@ -131,7 +131,7 @@ bool sameDevice(obs_source_t *source, const std::string &deviceId)
 	return same;
 }
 
-bool hasMicChannel()
+[[maybe_unused]] bool hasMicChannel()
 {
 	for (int channel = FIRST_MIC_CHANNEL; channel <= LAST_MIC_CHANNEL; channel++) {
 		obs_source_t *source = obs_get_output_source(channel);
@@ -144,7 +144,7 @@ bool hasMicChannel()
 	return false;
 }
 
-bool configDone()
+[[maybe_unused]] bool configDone()
 {
 	char *path = obs_module_config_path(CONFIG_FILE);
 	obs_data_t *data = path ? obs_data_create_from_json_file_safe(path, "bak") : nullptr;
@@ -631,10 +631,8 @@ void frontendEvent(enum obs_frontend_event event, void *)
 	if (event != OBS_FRONTEND_EVENT_FINISHED_LOADING) {
 		return;
 	}
-	/* Primeira vez: nenhuma entrada Mic/Aux e o assistente nunca foi concluído. */
-	if (!configDone() && !hasMicChannel()) {
-		QTimer::singleShot(1500, mainWindow(), []() { openWizard(); });
-	}
+	/* 16/12 (ela): o assistente não abre mais sozinho na primeira vez; no lugar dele vem a abertura
+	 * (tutorial + login, abertura.cpp). Ele continua no Mixer. */
 }
 
 } // namespace

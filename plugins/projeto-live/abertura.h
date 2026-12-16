@@ -1,0 +1,21 @@
+/*
+ * somun live — abertura na primeira vez: tutorial de 3 telas + login (veja abertura.cpp).
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 2 of the License, or
+ * (at your option) any later version.
+ */
+
+#pragma once
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+void pl_abertura_load(void);
+void pl_abertura_unload(void);
+
+#ifdef __cplusplus
+}
+#endif

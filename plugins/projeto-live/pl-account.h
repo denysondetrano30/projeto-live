@@ -25,6 +25,13 @@ class QWidget;
  * conta. */
 QWidget *pl_account_badge_create(QWidget *parent);
 
+#include <QString>
+#include <functional>
+
+/* 16/12: para a abertura do live (login na primeira vez). done recebe "" se entrou, senão o erro. */
+bool pl_account_logged_in();
+void pl_account_sign_in(const QString &mail, const QString &password, std::function<void(QString)> done);
+
 /* Mostra os recados do diretor no canto de cima, à direita, desta janela. */
 void pl_account_attach_toasts(QWidget *host);
 

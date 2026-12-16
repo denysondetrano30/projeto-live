@@ -11,6 +11,8 @@ add_library(OBS::projeto-live ALIAS projeto-live)
 target_sources(
   projeto-live
   PRIVATE
+    abertura.cpp
+    abertura.h
     artes.cpp
     artes.h
     audio-wizard.cpp

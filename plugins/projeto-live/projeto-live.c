@@ -23,6 +23,7 @@
 #include "scene-audio.h"
 #include "stats-dock.h"
 #include "pl-account.h"
+#include "abertura.h"
 #include "studio-window.h"
 #include "updater.h"
 #include "deck.h"
@@ -77,6 +78,7 @@ bool obs_module_load(void)
 	pl_projection_ui_load();
 	pl_audio_wizard_load();
 	pl_account_load();
+	pl_abertura_load();
 	pl_studio_window_load();
 	pl_artes_load();
 	pl_color_mode_load();
@@ -111,6 +113,7 @@ void obs_module_unload(void)
 	pl_vertical_pan_unload();
 	pl_artes_unload();
 	pl_studio_window_unload();
+	pl_abertura_unload();
 	pl_account_unload();
 	pl_stats_dock_unload();
 	pl_audio_dock_unload();
