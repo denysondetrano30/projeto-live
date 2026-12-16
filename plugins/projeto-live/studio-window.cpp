@@ -1111,6 +1111,7 @@ public:
 		virtualCamLabel->setVisible(false);
 		top->addWidget(virtualCamLabel);
 		recordButton = new QPushButton(this);
+		recordButton->setProperty("somunTour", "gravar");
 		recordButton->setMinimumHeight(32);
 		recordButton->setFocusPolicy(Qt::NoFocus);
 		connect(recordButton, &QPushButton::clicked, this, [this]() { clickRecord(); });
@@ -1150,6 +1151,7 @@ public:
 		connect(pauseButton, &QPushButton::clicked, this, [this]() { togglePause(); });
 		top->addWidget(pauseButton);
 		streamButton = new QPushButton(this);
+		streamButton->setProperty("somunTour", "transmitir");
 		streamButton->setMinimumHeight(32);
 		streamButton->setFocusPolicy(Qt::NoFocus);
 		connect(streamButton, &QPushButton::clicked, this, [this]() { toggleStream(); });
@@ -1184,6 +1186,7 @@ public:
 		});
 		top->addWidget(updateButton);
 		moreButton = new QPushButton(QString::fromUtf8("⋯"), this);
+		moreButton->setProperty("somunTour", "mais");
 		moreButton->setMinimumSize(40, 32);
 		moreButton->setFocusPolicy(Qt::NoFocus);
 		moreButton->setToolTip(msg("Studio.More"));
@@ -1212,6 +1215,7 @@ public:
 
 		/* A Prévia aceita o mouse: escolher, mover, aumentar e diminuir pelos quadradinhos, Alt corta. */
 		preview = new Monitor(this, msg("Studio.Preview"), SOMUN_WHITE, pl_horizontal_preview_create);
+		preview->setProperty("somunTour", "previa"); /* 16/12: a apresentação acha as peças por aqui */
 		middle->addWidget(preview, 1);
 
 		/* A Prévia vertical, em pé, ao lado da Prévia: é nela que se ajusta o vertical. */
@@ -1225,6 +1229,7 @@ public:
 		center->setSpacing(6);
 		center->addStretch(1);
 		cutButton = new QPushButton(msg("Studio.Cut"), this);
+		cutButton->setProperty("somunTour", "cortar");
 		cutButton->setMinimumSize(120, 52);
 		cutButton->setFocusPolicy(Qt::NoFocus);
 		somun_make_primary(cutButton);
@@ -1259,6 +1264,7 @@ public:
 		middle->addLayout(center);
 
 		program = new Monitor(this, msg("Studio.Program"), SOMUN_RED, drawProgramOutput, nullptr);
+		program->setProperty("somunTour", "noar");
 
 		/* Botão direito: os mesmos menus da janela original do OBS. */
 		attachScreenMenus(this, preview->view, program->view);
@@ -1282,9 +1288,11 @@ public:
 		 * ao ar. Um clique liga, outro desliga; "+" cria; botão direito edita. */
 		/* Com um monitor só, as Artes ficam onde sempre estiveram (a barra deitada). */
 		artesBar = pl_artes_bar_create(this);
+		artesBar->setProperty("somunTour", "sobreposicoes");
 		right->addWidget(artesBar);
 
 		entries = pl_camera_dock_create(this);
+		entries->setProperty("somunTour", "entradas");
 		right->addWidget(entries, 3);
 
 		/*
@@ -1294,6 +1302,7 @@ public:
 		 */
 		soundFrame = new QFrame(this);
 		soundFrame->setObjectName("somunPanel");
+		soundFrame->setProperty("somunTour", "mixer");
 		auto *soundLayout = new QVBoxLayout(soundFrame);
 		soundLayout->setContentsMargins(0, 0, 0, 0);
 		soundLayout->addWidget(pl_audio_mixer_create(soundFrame));
@@ -1319,6 +1328,7 @@ public:
 		sideLayout->setSpacing(12);
 		transmissionFrame = new QFrame(this);
 		transmissionFrame->setObjectName("somunPanel");
+		transmissionFrame->setProperty("somunTour", "transmissao");
 		auto *transmissionLayout = new QVBoxLayout(transmissionFrame);
 		transmissionLayout->setContentsMargins(14, 12, 14, 12);
 		transmissionLayout->addWidget(pl_transmission_panel_create(transmissionFrame));

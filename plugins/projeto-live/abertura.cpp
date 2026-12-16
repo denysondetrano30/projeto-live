@@ -21,6 +21,9 @@
 
 #include <QApplication>
 #include <QDialog>
+#include <QEvent>
+#include <QKeyEvent>
+#include <QMouseEvent>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -345,6 +348,199 @@ private:
 	QLabel *aviso = nullptr;
 };
 
+/* ------------------------------------------------------------------------- */
+/* 16/12 (ela): depois do login, a apresentação das partes da janela, como a do FreeShow no tela: escurece
+ * tudo, acende uma parte de cada vez com uma frase curta, "Pular" e "Próximo". As peças são marcadas na
+ * studio-window.cpp com a propriedade "somunTour"; a que não estiver à vista é pulada. */
+struct Passo {
+	const char *peca;
+	const char *titulo;
+	const char *texto;
+};
+
+const Passo PASSOS[] = {
+	{"previa", "Tour.PreviewTitle", "Tour.Preview"},
+	{"cortar", "Tour.CutTitle", "Tour.Cut"},
+	{"noar", "Tour.ProgramTitle", "Tour.Program"},
+	{"sobreposicoes", "Tour.OverlaysTitle", "Tour.Overlays"},
+	{"entradas", "Tour.EntriesTitle", "Tour.Entries"},
+	{"mixer", "Tour.MixerTitle", "Tour.Mixer"},
+	{"transmissao", "Tour.StatusTitle", "Tour.Status"},
+	{"gravar", "Tour.RecordTitle", "Tour.Record"},
+	{"transmitir", "Tour.StreamTitle", "Tour.Stream"},
+	{"mais", "Tour.MoreTitle", "Tour.More"},
+};
+const int N_PASSOS = (int)(sizeof(PASSOS) / sizeof(PASSOS[0]));
+
+class Apresentacao : public QWidget {
+public:
+	/* Janela própria, transparente, por cima da nossa: as telas de vídeo são janelas nativas e um
+	 * filho comum não consegue escurecer por cima delas. */
+	explicit Apresentacao(QWidget *janela)
+		: QWidget(janela, Qt::Tool | Qt::FramelessWindowHint),
+		  janela(janela)
+	{
+		setAttribute(Qt::WA_DeleteOnClose);
+		setAttribute(Qt::WA_TranslucentBackground);
+		cobrir();
+		janela->installEventFilter(this);
+		balao = new QWidget(this);
+		balao->setObjectName("somunBalao");
+		balao->setStyleSheet(QString("QWidget#somunBalao { background: %1; border: 1px solid %2; border-radius: 10px; }"
+					     "QLabel { color: %3; background: transparent; }"
+					     "QPushButton#leve { background: transparent; border: none; color: %4; }"
+					     "QPushButton#leve:hover { color: %3; }")
+					     .arg(QString(SOMUN_PANEL2), QString(SOMUN_LINE2), QString(SOMUN_TEXT),
+						  QString(SOMUN_GRAY2)));
+		auto *col = new QVBoxLayout(balao);
+		col->setContentsMargins(16, 14, 16, 12);
+		col->setSpacing(6);
+		titulo = new QLabel(balao);
+		titulo->setFont(fonte(18, 600));
+		col->addWidget(titulo);
+		texto = new QLabel(balao);
+		texto->setFont(fonte(14, 400));
+		texto->setWordWrap(true);
+		col->addWidget(texto);
+		auto *linha = new QHBoxLayout();
+		contagem = new QLabel(balao);
+		contagem->setStyleSheet(QString("color: %1;").arg(SOMUN_GRAY));
+		linha->addWidget(contagem);
+		linha->addStretch(1);
+		auto *pular = new QPushButton(msg("Abertura.Skip"), balao);
+		pular->setObjectName("leve");
+		pular->setCursor(Qt::PointingHandCursor);
+		linha->addWidget(pular);
+		proximo = new QPushButton(msg("Abertura.Next"), balao);
+		somun_make_primary(proximo);
+		linha->addWidget(proximo);
+		col->addLayout(linha);
+		balao->setFixedWidth(320);
+		connect(pular, &QPushButton::clicked, this, &QWidget::close);
+		connect(proximo, &QPushButton::clicked, this, [this]() { ir(atual + 1); });
+		show();
+		raise();
+		activateWindow();
+		ir(0);
+	}
+
+	void cobrir() { setGeometry(QRect(janela->mapToGlobal(QPoint(0, 0)), janela->size())); }
+
+protected:
+	bool eventFilter(QObject *obj, QEvent *e) override
+	{
+		if (obj == janela && (e->type() == QEvent::Resize || e->type() == QEvent::Move)) {
+			cobrir();
+			posicionar();
+		}
+		return QWidget::eventFilter(obj, e);
+	}
+
+	void keyPressEvent(QKeyEvent *e) override
+	{
+		if (e->key() == Qt::Key_Escape) {
+			close();
+		} else if (e->key() == Qt::Key_Right || e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) {
+			ir(atual + 1);
+		}
+	}
+
+	void paintEvent(QPaintEvent *) override
+	{
+		QPainter p(this);
+		p.setRenderHint(QPainter::Antialiasing);
+		QPainterPath tudo;
+		tudo.addRect(QRectF(rect()));
+		QPainterPath furo;
+		if (!alvo.isNull()) {
+			furo.addRoundedRect(QRectF(alvo), 8, 8);
+		}
+		p.fillPath(tudo.subtracted(furo), QColor(0, 0, 0, 170));
+		if (!alvo.isNull()) {
+			p.setPen(QPen(QColor(SOMUN_WHITE), 2));
+			p.setBrush(Qt::NoBrush);
+			p.drawRoundedRect(QRectF(alvo), 8, 8);
+		}
+	}
+
+	/* clique fora do balão: próximo */
+	void mousePressEvent(QMouseEvent *) override { ir(atual + 1); }
+
+private:
+	QWidget *achar(const char *peca)
+	{
+		for (QWidget *w : janela->findChildren<QWidget *>()) {
+			if (w->property("somunTour").toString() == QString::fromUtf8(peca) && w->isVisible() &&
+			    w->width() > 4 && w->height() > 4) {
+				return w;
+			}
+		}
+		return nullptr;
+	}
+
+	void ir(int i)
+	{
+		while (i < N_PASSOS && !achar(PASSOS[i].peca)) {
+			i++;
+		}
+		if (i >= N_PASSOS) {
+			close();
+			return;
+		}
+		atual = i;
+		titulo->setText(msg(PASSOS[i].titulo));
+		texto->setText(msg(PASSOS[i].texto));
+		bool ultimo = true;
+		for (int j = i + 1; j < N_PASSOS; j++) {
+			if (achar(PASSOS[j].peca)) {
+				ultimo = false;
+				break;
+			}
+		}
+		proximo->setText(msg(ultimo ? "Tour.Done" : "Abertura.Next"));
+		contagem->setText(QString("%1/%2").arg(i + 1).arg(N_PASSOS));
+		posicionar();
+		setFocus();
+	}
+
+	void posicionar()
+	{
+		QWidget *w = atual < N_PASSOS ? achar(PASSOS[atual].peca) : nullptr;
+		alvo = w ? QRect(w->mapTo(janela, QPoint(0, 0)), w->size()).adjusted(-6, -6, 6, 6) : QRect();
+		balao->adjustSize();
+		QSize b = balao->size();
+		const int m = 12;
+		int x, y;
+		if (alvo.bottom() + m + b.height() < height()) {
+			y = alvo.bottom() + m; /* embaixo */
+			x = alvo.left();
+		} else if (alvo.top() - m - b.height() > 0) {
+			y = alvo.top() - m - b.height(); /* em cima */
+			x = alvo.left();
+		} else if (alvo.left() - m - b.width() > 0) {
+			x = alvo.left() - m - b.width(); /* à esquerda */
+			y = alvo.top();
+		} else {
+			x = alvo.right() + m; /* à direita */
+			y = alvo.top();
+		}
+		x = std::clamp(x, m, std::max(m, width() - b.width() - m));
+		y = std::clamp(y, m, std::max(m, height() - b.height() - m));
+		balao->move(x, y);
+		balao->raise();
+		update();
+	}
+
+	QWidget *janela;
+	QWidget *balao = nullptr;
+	QLabel *titulo = nullptr;
+	QLabel *texto = nullptr;
+	QLabel *contagem = nullptr;
+	QPushButton *proximo = nullptr;
+	QRect alvo;
+	int atual = 0;
+};
+
 /* A janela que está à vista (a nossa, por cima da do OBS). */
 QWidget *janelaDaFrente()
 {
@@ -363,7 +559,18 @@ void mostrar()
 	/* marca já: fechar no X também conta como vista */
 	config_set_bool(app, SECAO, CHAVE, true);
 	config_save_safe(app, "tmp", nullptr);
-	auto *abertura = new Abertura(janelaDaFrente());
+	QWidget *janela = janelaDaFrente();
+	auto *abertura = new Abertura(janela);
+	QPointer<QWidget> alvo(janela ? janela->window() : nullptr);
+	QObject::connect(abertura, &QDialog::finished, [alvo]() {
+		if (alvo) {
+			QTimer::singleShot(300, alvo, [alvo]() {
+				if (alvo) {
+					new Apresentacao(alvo);
+				}
+			});
+		}
+	});
 	abertura->show();
 	abertura->raise();
 	abertura->activateWindow();
