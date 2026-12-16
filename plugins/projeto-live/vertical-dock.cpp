@@ -82,6 +82,7 @@
 
 #include "vertical-record.h"
 #include "vertical.h"
+#include "vertical-pan.h"
 
 namespace {
 
@@ -113,6 +114,8 @@ std::mutex horizontalMutex;
 std::atomic<bool> showSafeAreas{false};
 std::atomic<bool> showSpacing{true};
 obs_weak_source_t *horizontalScene = nullptr;
+/* 16/12 (ela): sem modo estúdio esta tela é o próprio No ar, então mostra a guia do vertical */
+std::atomic<bool> horizontalIsProgram{false};
 
 /* Nova referência: a cena da Prévia, ou a do ar sem modo estúdio (só na thread da interface). */
 obs_source_t *horizontalWorking()
@@ -124,6 +127,7 @@ obs_source_t *horizontalWorking()
 void updateHorizontalScene()
 {
 	obs_source_t *scene = horizontalWorking();
+	horizontalIsProgram = !obs_frontend_preview_program_mode_active();
 	std::lock_guard<std::mutex> lock(horizontalMutex);
 	obs_weak_source_release(horizontalScene);
 	horizontalScene = scene ? obs_source_get_weak_source(scene) : nullptr;
@@ -873,6 +877,9 @@ void drawHorizontal(void *, uint32_t cx, uint32_t cy)
 		obs_source_video_render(scene);
 		drawSafeAreas(base_w, base_h);
 		drawSelection(scene, scale, true, base_w, base_h);
+		if (horizontalIsProgram) {
+			pl_vertical_pan_draw_guide();
+		}
 		gs_viewport_pop();
 		gs_projection_pop();
 	}
