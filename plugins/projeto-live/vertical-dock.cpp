@@ -874,7 +874,13 @@ void drawHorizontal(void *, uint32_t cx, uint32_t cy)
 		gs_viewport_push();
 		gs_set_viewport(((int)cx - width) / 2, ((int)cy - height) / 2, width, height);
 		gs_ortho(0.0f, base_w, 0.0f, base_h, -100.0f, 100.0f);
-		obs_source_video_render(scene);
+		if (horizontalIsProgram) {
+			/* 16/12 (ela): sem modo estúdio esta tela é o No ar; desenha a saída de verdade, que já
+			 * vem com o Look (o Look é um filtro nas transições, não na cena) */
+			obs_render_main_texture();
+		} else {
+			obs_source_video_render(scene);
+		}
 		drawSafeAreas(base_w, base_h);
 		drawSelection(scene, scale, true, base_w, base_h);
 		if (horizontalIsProgram) {
