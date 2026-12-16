@@ -168,3 +168,8 @@ set_target_properties_obs(projeto-live PROPERTIES FOLDER plugins PREFIX "")
 # qrcodegen.c (MIT) and deps/miniaudio (public domain or MIT-0) are third-party code; their warnings
 # must not stop the build.
 set_target_properties(projeto-live PROPERTIES COMPILE_WARNING_AS_ERROR OFF)
+# Mac (beta 16/12): o Xcode liga -Werror por conta própria; aviso não pode parar a montagem do plugin.
+if(OS_MACOS)
+  target_compile_options(projeto-live PRIVATE -Wno-error -Wno-deprecated-declarations)
+  set_target_properties(projeto-live PROPERTIES XCODE_ATTRIBUTE_GCC_TREAT_WARNINGS_AS_ERRORS NO)
+endif()
