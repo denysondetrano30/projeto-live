@@ -1083,6 +1083,22 @@ static void follow_program(bool animate)
 	if (!ready || !canvas) {
 		return;
 	}
+	/* Com prévia e no ar: se o No ar horizontal ainda não tem nada (a primeira entrada acabou de ser
+	 * criada e ainda não foi cortada), o vertical também fica vazio, em vez de ir direto ao ar. */
+	if (obs_frontend_preview_program_mode_active()) {
+		obs_source_t *output = obs_get_output_source(0);
+		obs_source_t *showing = NULL;
+		if (output && obs_source_get_type(output) == OBS_SOURCE_TYPE_TRANSITION) {
+			showing = obs_transition_get_active_source(output);
+		}
+		bool empty = output && !showing;
+		obs_source_release(showing);
+		obs_source_release(output);
+		if (empty) {
+			set_on_air(NULL, false);
+			return;
+		}
+	}
 	obs_source_t *program = obs_frontend_get_current_scene();
 	if (!program) {
 		return;

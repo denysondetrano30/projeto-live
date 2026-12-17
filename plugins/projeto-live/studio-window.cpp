@@ -335,6 +335,9 @@ public:
 		update();
 	}
 
+	/* A largura da imagem na altura de agora. */
+	int fitWidth() const { return (int)std::lround(height() * currentAspect()); }
+
 	/* A saída do OBS pode mudar de tamanho: confere de tempos em tempos (barato). */
 	void refit()
 	{
@@ -460,6 +463,9 @@ public:
 			sceneName->setText(text);
 		}
 	}
+
+	/* A largura que a moldura precisa para a imagem caber sem sobra dos lados. */
+	int fitWidth() const { return frame->fitWidth(); }
 
 	QWidget *view = nullptr;
 	PLScreen *screen = nullptr; /* nullptr quando a tela veio pronta */
@@ -1259,9 +1265,11 @@ public:
 		auto *panLayout = new QVBoxLayout(panHolder);
 		panLayout->setContentsMargins(0, 0, 0, 0);
 		panLayout->addWidget(pl_vertical_pan_create(panHolder));
-		center->addWidget(panHolder);
+		panHolder->setMinimumWidth(120);
+		center->addWidget(panHolder, 0, Qt::AlignHCenter);
 		center->addStretch(1);
 		middle->addLayout(center);
+		centerColumnLayout = center;
 
 		program = new Monitor(this, msg("Studio.Program"), SOMUN_RED, drawProgramOutput, nullptr);
 		program->setProperty("somunTour", "noar");
@@ -1617,6 +1625,19 @@ private:
 		bool verticalPreview = verticalHere && studio;
 		if (verticalPreviewHolder->isHidden() == verticalPreview) {
 			verticalPreviewHolder->setVisible(verticalPreview);
+		}
+		/* Modo normal com o vertical (ela, 17/12): o No ar fica do tamanho da imagem e o espaço que
+		 * sobra fica entre ele e o vertical, com os botões do vertical centralizados ali. */
+		bool fitNoAr = !studio && verticalHere && previewShown;
+		int noArWidth = fitNoAr ? std::max(200, preview->fitWidth()) : QWIDGETSIZE_MAX;
+		if (preview->maximumWidth() != noArWidth) {
+			preview->setMaximumWidth(noArWidth);
+		}
+		if (noArFitted != fitNoAr) {
+			noArFitted = fitNoAr;
+			/* O No ar pega quase todo o espaço até o tamanho da imagem; só a sobra vai para o meio. */
+			middleLayout->setStretchFactor(preview, fitNoAr ? 1000 : 1);
+			middleLayout->setStretchFactor(centerColumnLayout, fitNoAr ? 1 : 0);
 		}
 
 		obs_source_t *previewSource = obs_frontend_get_current_preview_scene();
@@ -2049,6 +2070,8 @@ private:
 	int soundPlace = -1;
 	QVBoxLayout *rightLayout = nullptr;
 	QHBoxLayout *middleLayout = nullptr;
+	QVBoxLayout *centerColumnLayout = nullptr;
+	bool noArFitted = false;
 	int streamShownLive = -1;
 	int recordShown = -1;
 	QWidget *verticalHolder = nullptr;
