@@ -1901,9 +1901,19 @@ private:
 				}
 			}
 			/* Sem destino marcado não há para onde transmitir: oferece abrir a janela Destinos. */
+			QString skipped = pl_destinations_skipped();
 			int started = (int)pl_multistream_start();
 			if (started > 0) {
 				startedWithStream();
+				/* Pedido 10: aviso curto, sem travar (a transmissão já foi para os outros). */
+				if (!skipped.isEmpty()) {
+					auto *note = new QMessageBox(QMessageBox::Information,
+								     msg("Studio.StreamStart"), skipped,
+								     QMessageBox::Ok, this);
+					note->setAttribute(Qt::WA_DeleteOnClose);
+					note->setModal(false);
+					note->show();
+				}
 			}
 			if (started == 0) {
 				/* 30/11: tem destino marcado, mas de outro formato (ex.: só verticais no "Só horizontal"). */
@@ -1916,7 +1926,9 @@ private:
 					}
 				}
 				QMessageBox box(QMessageBox::Information, msg("Studio.StreamStart"),
-						msg(otherFormat ? "Format.NoDestinations" : "Studio.NoDestinations"),
+						!skipped.isEmpty() ? skipped
+								   : msg(otherFormat ? "Format.NoDestinations"
+										     : "Studio.NoDestinations"),
 						QMessageBox::NoButton, this);
 				QPushButton *open =
 					box.addButton(msg("Studio.OpenDestinations"), QMessageBox::AcceptRole);

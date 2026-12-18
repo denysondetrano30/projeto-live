@@ -589,9 +589,20 @@ static void dest_stop(struct dest *d)
 }
 
 /* Marcado e do formato escolhido no topo (30/11: "Só horizontal" não liga os verticais e vice-versa). */
+/* Pedido 10 (18/12): o TikTok muda a chave a cada live. Sem a de hoje, fica de fora (os outros vão). */
+bool pl_multistream_dest_skipped(const struct pl_dest_info *info)
+{
+	if (!info->enabled || info->key_fixed || strcmp(info->platform, "tiktok") != 0) {
+		return false;
+	}
+	enum pl_key_state state = pl_multistream_key_state(info);
+	return state == PL_KEY_OLD || state == PL_KEY_EMPTY;
+}
+
 static bool dest_wanted(const struct pl_dest_info *info)
 {
-	return info->enabled && (info->vertical ? pl_format_vertical() : pl_format_horizontal());
+	return info->enabled && (info->vertical ? pl_format_vertical() : pl_format_horizontal()) &&
+	       !pl_multistream_dest_skipped(info);
 }
 
 bool pl_multistream_dest_in_format(const struct pl_dest_info *info)

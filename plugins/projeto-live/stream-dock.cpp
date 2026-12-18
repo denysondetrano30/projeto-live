@@ -52,6 +52,12 @@
 #include <QFileDialog>
 #include <QBoxLayout>
 #include <QFormLayout>
+#include <QMouseEvent>
+#include <QInputDialog>
+#include <QGuiApplication>
+#include <QGridLayout>
+#include <QContextMenuEvent>
+#include <QClipboard>
 #include <QFrame>
 #include <QProgressBar>
 #include <QGroupBox>
@@ -275,10 +281,10 @@ private:
 		if (now.horizontal != now.vertical) {
 			format->setCurrentIndex(now.vertical ? 1 : 0);
 		}
-		/* A chave padrão do YouTube não muda a cada live; as outras, em geral, sim. */
+		/* YouTube, Facebook e Instagram: chave persistente (não muda); TikTok muda a cada live. */
 		if (!keyFixedTouched) {
 			QSignalBlocker block(keyFixed);
-			keyFixed->setChecked(strcmp(now.id, "youtube") == 0);
+			keyFixed->setChecked(strcmp(now.id, "tiktok") != 0 && strcmp(now.id, "custom") != 0);
 		}
 	}
 
@@ -453,7 +459,8 @@ QStringList keyProblems()
 	QStringList lines;
 	for (size_t i = 0; i < pl_multistream_count(); i++) {
 		pl_dest_info info;
-		if (!pl_multistream_get(i, &info) || !info.enabled || !pl_multistream_dest_in_format(&info)) {
+		if (!pl_multistream_get(i, &info) || !info.enabled || !pl_multistream_dest_in_format(&info) ||
+		    pl_multistream_dest_skipped(&info)) {
 			continue;
 		}
 		bool problem = false;
@@ -1991,6 +1998,390 @@ private:
 	bool rebuilding = false;
 };
 
+/* ------------------------------------------------------------------------- */
+/* Os destinos em cartões (pedido 10, 18/12)                                  */
+
+/* O fim da chave, para conferir sem mostrar a chave inteira ("…1&s_o"). */
+QString keyEnd(const pl_dest_info &info)
+{
+	QString key = QString::fromUtf8(info.key).trimmed();
+	if (key.isEmpty()) {
+		return QString();
+	}
+	return QStringLiteral("…") + key.right(std::min<qsizetype>(5, key.size() / 3 + 1));
+}
+
+/* A chave muda a cada live (TikTok, ou outro sem "chave fixa") e a de hoje ainda não foi colada. */
+bool needsTodayKey(const pl_dest_info &info)
+{
+	if (info.key_fixed) {
+		return false;
+	}
+	pl_dest_info check = info;
+	if (!*check.key_date && *check.key) {
+		return false; /* acabou de colar: a data entra no Salvar */
+	}
+	enum pl_key_state state = pl_multistream_key_state(&check);
+	return state == PL_KEY_OLD || state == PL_KEY_EMPTY;
+}
+
+/* Um cartão: clique liga/desliga (ou "configurar"); botão direito: trocar chave, remover. */
+class DestinationCard : public QFrame {
+public:
+	DestinationCard(QWidget *parent, std::function<void()> onClick, std::function<void(const QPoint &)> onMenu)
+		: QFrame(parent),
+		  clicked(std::move(onClick)),
+		  menu(std::move(onMenu))
+	{
+		setObjectName("plDestCard");
+		setCursor(Qt::PointingHandCursor);
+		setMinimumHeight(96);
+		auto *layout = new QVBoxLayout(this);
+		layout->setContentsMargins(14, 12, 14, 12);
+		layout->setSpacing(4);
+		auto *top = new QHBoxLayout();
+		name = new QLabel(this);
+		QFont bold = name->font();
+		bold.setBold(true);
+		bold.setPointSizeF(bold.pointSizeF() + 1.5);
+		name->setFont(bold);
+		top->addWidget(name, 1);
+		format = new QLabel(this);
+		format->setStyleSheet(QStringLiteral("color: #8C8C8C;"));
+		top->addWidget(format);
+		layout->addLayout(top);
+		state = new QLabel(this);
+		state->setWordWrap(true);
+		layout->addWidget(state);
+		layout->addStretch(1);
+		action = new QPushButton(this);
+		action->setCursor(Qt::PointingHandCursor);
+		action->hide();
+		layout->addWidget(action, 0, Qt::AlignLeft);
+		connect(action, &QPushButton::clicked, this, [this]() {
+			if (actionClicked) {
+				actionClicked();
+			}
+		});
+	}
+
+	void setLook(const QString &title, const QString &formatText, const QString &stateText, const char *stateColor,
+		     const char *border, const QString &actionText, std::function<void()> onAction)
+	{
+		name->setText(title);
+		format->setText(formatText);
+		state->setText(stateText);
+		state->setStyleSheet(QStringLiteral("color: %1;").arg(QString::fromUtf8(stateColor)));
+		QString style =
+			QStringLiteral(
+				"#plDestCard { background: #232323; border: 1px solid %1; border-radius: 10px; }")
+				.arg(QString::fromUtf8(border));
+		if (styleSheet() != style) {
+			setStyleSheet(style);
+		}
+		action->setText(actionText);
+		action->setVisible(!actionText.isEmpty());
+		actionClicked = std::move(onAction);
+	}
+
+protected:
+	void mouseReleaseEvent(QMouseEvent *event) override
+	{
+		if (event->button() == Qt::LeftButton && rect().contains(event->pos())) {
+			clicked();
+		}
+		QFrame::mouseReleaseEvent(event);
+	}
+
+	void contextMenuEvent(QContextMenuEvent *event) override { menu(event->globalPos()); }
+
+private:
+	std::function<void()> clicked;
+	std::function<void(const QPoint &)> menu;
+	std::function<void()> actionClicked;
+	QLabel *name = nullptr;
+	QLabel *format = nullptr;
+	QLabel *state = nullptr;
+	QPushButton *action = nullptr;
+};
+
+class DestinationCards : public QWidget {
+public:
+	DestinationCards(QWidget *parent, std::vector<pl_dest_info> &list, std::function<void()> onChange)
+		: QWidget(parent),
+		  dests(list),
+		  changed(std::move(onChange))
+	{
+		auto *layout = new QVBoxLayout(this);
+		layout->setContentsMargins(0, 0, 0, 0);
+		layout->setSpacing(10);
+		grid = new QGridLayout();
+		grid->setSpacing(10);
+		layout->addLayout(grid);
+		auto *other = new QPushButton(moduleText("Dest.Other"), this);
+		connect(other, &QPushButton::clicked, this, [this]() { configure("custom"); });
+		layout->addWidget(other, 0, Qt::AlignLeft);
+		rebuild();
+
+		auto *timer = new QTimer(this);
+		connect(timer, &QTimer::timeout, this, [this]() { refresh(); });
+		timer->start(1000);
+	}
+
+	void rebuild()
+	{
+		for (DestinationCard *card : cards) {
+			card->deleteLater();
+		}
+		cards.clear();
+		places.clear();
+		/* Os quatro cartões fixos (um de cada rede) e, depois, os outros destinos. */
+		static const char *fixed[] = {"youtube", "facebook", "instagram", "tiktok"};
+		std::vector<bool> used(dests.size(), false);
+		for (const char *id : fixed) {
+			int found = -1;
+			for (size_t i = 0; i < dests.size(); i++) {
+				if (!used[i] && strcmp(dests[i].platform, id) == 0) {
+					found = (int)i;
+					break;
+				}
+			}
+			if (found >= 0) {
+				used[found] = true;
+			}
+			places.push_back({id, found});
+		}
+		for (size_t i = 0; i < dests.size(); i++) {
+			if (!used[i]) {
+				places.push_back({dests[i].platform, (int)i});
+			}
+		}
+		for (size_t n = 0; n < places.size(); n++) {
+			auto *card = new DestinationCard(
+				this, [this, n]() { cardClicked(n); },
+				[this, n](const QPoint &where) { cardMenu(n, where); });
+			grid->addWidget(card, (int)n / 2, (int)n % 2);
+			cards.push_back(card);
+		}
+		refresh();
+	}
+
+private:
+	struct Slot {
+		std::string platform;
+		int index; /* -1 = ainda não configurado */
+	};
+
+	QString stateOf(const pl_dest_info &info, bool &red) const
+	{
+		red = false;
+		if (!pl_multistream_active() || !*info.id) {
+			return QString();
+		}
+		for (size_t i = 0; i < pl_multistream_count(); i++) {
+			pl_dest_info saved;
+			if (!pl_multistream_get(i, &saved) || strcmp(saved.id, info.id) != 0) {
+				continue;
+			}
+			pl_dest_status status;
+			pl_multistream_get_status(i, &status);
+			switch (status.state) {
+			case PL_DEST_LIVE:
+				red = true;
+				return moduleText("Stream.State.Live");
+			case PL_DEST_CONNECTING:
+				return moduleText("Stream.State.Connecting");
+			case PL_DEST_RECONNECTING:
+				red = true;
+				return moduleText("Stream.State.Reconnecting");
+			case PL_DEST_ERROR:
+				red = true;
+				return QString::fromUtf8(status.error);
+			case PL_DEST_PAUSED:
+				return moduleText("Stream.State.Paused");
+			default:
+				return QString();
+			}
+		}
+		return QString();
+	}
+
+	void refresh()
+	{
+		for (size_t n = 0; n < places.size() && n < cards.size(); n++) {
+			const Slot &slot = places[n];
+			const Platform &platform = findPlatform(slot.platform.c_str());
+			DestinationCard *card = cards[n];
+			if (slot.index < 0 || slot.index >= (int)dests.size()) {
+				/* Primeira vez: "configurar" (Facebook e Instagram: lembrar da chave persistente). */
+				bool persistent = slot.platform == "facebook" || slot.platform == "instagram";
+				QString hint = moduleText("Dest.Configure");
+				if (persistent) {
+					hint += QStringLiteral(" · ") + moduleText("Dest.Persistent");
+				}
+				card->setLook(moduleText(platform.textKey),
+					      moduleText(platform.vertical && !platform.horizontal
+								 ? "Stream.Format.VerticalTag"
+								 : "Stream.Format.HorizontalTag"),
+					      hint, "#8C8C8C", "#2A2A2A", QString(), nullptr);
+				continue;
+			}
+			const pl_dest_info &info = dests[slot.index];
+			bool red = false;
+			QString live = stateOf(info, red);
+			QString text;
+			const char *color = "#A8A8A8";
+			const char *border = "#3A3A3A";
+			QString actionText;
+			std::function<void()> onAction;
+			int index = slot.index;
+			if (!info.enabled) {
+				text = moduleText("Stream.State.Off");
+				color = "#8C8C8C";
+				border = "#2A2A2A";
+			} else if (!pl_multistream_dest_in_format(&info)) {
+				text = moduleText(info.vertical ? "Format.OutVertical" : "Format.OutHorizontal");
+				color = "#8C8C8C";
+			} else if (!live.isEmpty()) {
+				text = live;
+				if (red) {
+					color = SOMUN_RED;
+					border = SOMUN_RED;
+				}
+			} else if (needsTodayKey(info)) {
+				text = moduleText("Dest.TodayKey");
+				color = SOMUN_RED;
+				border = "#FFFFFF";
+				actionText = moduleText("Dest.PasteKey");
+				onAction = [this, index]() {
+					changeKey(index, true);
+				};
+			} else {
+				bool problem = false;
+				text = moduleText("Dest.On") + QStringLiteral(" · ") + keyTag(info, problem);
+				color = problem ? SOMUN_RED : "#F2F2F2";
+				border = "#FFFFFF";
+			}
+			QString end = keyEnd(info);
+			if (!end.isEmpty()) {
+				text += QStringLiteral(" · ") + end;
+			}
+			QString title = QString::fromUtf8(info.name);
+			if (title.isEmpty()) {
+				title = moduleText(platform.textKey);
+			}
+			card->setLook(title,
+				      moduleText(info.vertical ? "Stream.Format.VerticalTag"
+							       : "Stream.Format.HorizontalTag"),
+				      text, color, border, actionText, onAction);
+		}
+	}
+
+	void cardClicked(size_t n)
+	{
+		if (n >= places.size()) {
+			return;
+		}
+		int index = places[n].index;
+		if (index < 0 || index >= (int)dests.size()) {
+			configure(places[n].platform.c_str());
+			return;
+		}
+		dests[index].enabled = !dests[index].enabled;
+		changed();
+		refresh();
+	}
+
+	void cardMenu(size_t n, const QPoint &where)
+	{
+		if (n >= places.size()) {
+			return;
+		}
+		int index = places[n].index;
+		QMenu menu(this);
+		if (index < 0 || index >= (int)dests.size()) {
+			QAction *setup = menu.addAction(moduleText("Dest.Configure"));
+			if (menu.exec(where) == setup) {
+				configure(places[n].platform.c_str());
+			}
+			return;
+		}
+		QAction *key = menu.addAction(moduleText("Dest.ChangeKey"));
+		QAction *edit = menu.addAction(moduleText("Stream.Edit"));
+		menu.addSeparator();
+		QAction *remove = menu.addAction(moduleText("Stream.Remove"));
+		QAction *chosen = menu.exec(where);
+		if (chosen == key) {
+			changeKey(index, false);
+		} else if (chosen == edit) {
+			DestinationDialog dialog(this, dests[index], true);
+			if (dialog.exec() == QDialog::Accepted) {
+				dests[index] = dialog.result();
+				rebuild();
+				changed();
+			}
+		} else if (chosen == remove) {
+			QString question =
+				moduleText("Stream.RemoveQuestion").arg(QString::fromUtf8(dests[index].name));
+			if (QMessageBox::question(this, moduleText("Stream.Remove"), question) == QMessageBox::Yes) {
+				dests.erase(dests.begin() + index);
+				rebuild();
+				changed();
+			}
+		}
+	}
+
+	/* "configurar": a janela de sempre, já com a rede escolhida (o servidor vem preenchido). */
+	void configure(const char *platformId)
+	{
+		const Platform &platform = findPlatform(platformId);
+		pl_dest_info start = {};
+		snprintf(start.platform, sizeof(start.platform), "%s", platformId);
+		start.vertical = platform.vertical && !platform.horizontal;
+		start.enabled = true;
+		DestinationDialog dialog(this, start, false);
+		if (dialog.exec() == QDialog::Accepted) {
+			dests.push_back(dialog.result());
+			rebuild();
+			changed();
+		}
+	}
+
+	/* Trocar a chave (ou colar a de hoje, já pegando o que estiver copiado). */
+	void changeKey(int index, bool fromClipboard)
+	{
+		if (index < 0 || index >= (int)dests.size()) {
+			return;
+		}
+		QString start;
+		if (fromClipboard) {
+			start = QGuiApplication::clipboard()->text().trimmed();
+			if (start.contains(QLatin1Char('\n')) || start.size() >= PL_DEST_TEXT_MAX) {
+				start.clear();
+			}
+		}
+		bool ok = false;
+		QString key = QInputDialog::getText(this, QString::fromUtf8(dests[index].name),
+						    moduleText("Stream.Key"), QLineEdit::Password, start, &ok)
+				      .trimmed();
+		if (!ok || key.isEmpty()) {
+			return;
+		}
+		copyText(dests[index].key, sizeof(dests[index].key), key);
+		QByteArray today = QDate::currentDate().toString(QStringLiteral("yyyy-MM-dd")).toUtf8();
+		copyText(dests[index].key_date, sizeof(dests[index].key_date), QString::fromUtf8(today));
+		dests[index].enabled = true;
+		changed();
+		refresh();
+	}
+
+	std::vector<pl_dest_info> &dests;
+	std::function<void()> changed;
+	QGridLayout *grid = nullptr;
+	std::vector<DestinationCard *> cards;
+	std::vector<Slot> places;
+};
+
 std::vector<pl_dest_info> savedDestinations()
 {
 	std::vector<pl_dest_info> list;
@@ -2110,9 +2501,8 @@ public:
 		destTitle->setStyleSheet(QStringLiteral("color: #8C8C8C; font-size: 11px; letter-spacing: 1px;"));
 		destTitle->setContentsMargins(0, 8, 0, 0);
 		layout->addWidget(destTitle);
-		list = new DestinationsList(this, dests, [this]() { dirty = true; }, true);
-		list->setMinimumHeight(160);
-		layout->addWidget(list, 1);
+		list = new DestinationCards(body, dests, [this]() { dirty = true; });
+		layout->addWidget(list);
 		/* A gravação vem depois dos destinos (como no desenho). */
 		layout->addWidget(outSection->recordPart());
 
@@ -2160,7 +2550,7 @@ public:
 
 private:
 	std::vector<pl_dest_info> dests;
-	DestinationsList *list = nullptr;
+	DestinationCards *list = nullptr;
 	OutSection *outSection = nullptr;
 	QScrollArea *scroll = nullptr;
 	bool dirty = false;
@@ -2903,4 +3293,17 @@ void pl_destinations_check(QWidget *parent)
 QString pl_destinations_key_problems(void)
 {
 	return keyProblems().join(QStringLiteral("\n"));
+}
+
+QString pl_destinations_skipped(void)
+{
+	QStringList names;
+	for (size_t i = 0; i < pl_multistream_count(); i++) {
+		pl_dest_info info;
+		if (pl_multistream_get(i, &info) && pl_multistream_dest_in_format(&info) &&
+		    pl_multistream_dest_skipped(&info)) {
+			names.append(moduleText("Dest.SkippedOne").arg(QString::fromUtf8(info.name)));
+		}
+	}
+	return names.join(QStringLiteral("\n"));
 }

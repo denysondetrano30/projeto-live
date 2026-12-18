@@ -123,6 +123,8 @@ enum pl_key_state {
 	PL_KEY_OLD,
 };
 enum pl_key_state pl_multistream_key_state(const struct pl_dest_info *info);
+/* TikTok marcado sem a chave de hoje: não entra no Transmitir (os outros destinos vão). */
+bool pl_multistream_dest_skipped(const struct pl_dest_info *info);
 
 /* A taxa de bits de vídeo de todos os destinos (horizontal e vertical), em kbps: a da aba Saída
  * do OBS. Mudanças lá valem no próximo "Transmitir". */

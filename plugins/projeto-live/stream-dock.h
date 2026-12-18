@@ -35,4 +35,6 @@ class QString;
 /* Parte G4: os destinos marcados com problema de chave (sem chave, velha, parece endereço), um por
  * linha; vazio = tudo certo. Usado pelo Transmitir. */
 QString pl_destinations_key_problems(void);
+/* "TikTok sem a chave de hoje · fica de fora", um por linha (vazio se nenhum). */
+QString pl_destinations_skipped(void);
 #endif
