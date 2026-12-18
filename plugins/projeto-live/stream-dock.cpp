@@ -25,6 +25,7 @@
 
 #include "stream-dock.h"
 #include "pl-account.h"
+#include "somun-faixas.h"
 
 #include <obs-frontend-api.h>
 #include <obs-module.h>
@@ -1184,6 +1185,7 @@ public:
 		vertical->setChecked(pl_vertical_pref("record"));
 		recForm->addRow(QString(), vertical);
 
+		addSom(recForm, recordBox);
 		addReplay(recForm, recordBox);
 
 		auto *fix = new QPushButton(moduleText("Out.Fix"), recordBox);
@@ -1242,9 +1244,15 @@ public:
 			save();
 		}
 		/* Tamanho só da gravação e gravação personalizada só existem no modo completo da saída. */
-		if (((rescaleOn && rescaleOn->isChecked()) || (customOn && customOn->isChecked())) && !outAdvanced()) {
+		/* Som gravado com faixa a mais: os nomes e as faixas com a qualidade da live também pedem o modo
+		 * completo. */
+		PlFaixasEscolha som = somEscolhido();
+		if (((rescaleOn && rescaleOn->isChecked()) || (customOn && customOn->isChecked()) ||
+		     pl_faixas_tem_extra(som)) &&
+		    !outAdvanced()) {
 			switchToAdvanced();
 		}
+		pl_faixas_gravar(som);
 		out.kbps = bitrate->value();
 		out.encoderId = encoder->currentData().toString();
 		out.preset = preset->currentData().toString();
@@ -1388,6 +1396,122 @@ private:
 			QStringLiteral("color: #8C8C8C; font-size: 11px; letter-spacing: 1px; padding-top: 8px;"));
 		form->addRow(label);
 		return label;
+	}
+
+	/* Som gravado (etapa 3): Transmissão sempre; Só a Mesa; Pastor separado; outros canais ou grupos. */
+	void addSom(QFormLayout *form, QWidget *parent)
+	{
+		canais = pl_faixas_canais();
+		PlFaixasEscolha e = pl_faixas_ler();
+		auto *box = new QVBoxLayout();
+		box->setSpacing(6);
+		auto *live = new QCheckBox(moduleText("Rec.Live"), parent);
+		live->setChecked(true);
+		live->setEnabled(false);
+		box->addWidget(live);
+		mesaBox = new QCheckBox(moduleText("Rec.Mesa"), parent);
+		mesaBox->setChecked(e.mesa);
+		box->addWidget(mesaBox);
+		auto *pastorRow = new QHBoxLayout();
+		pastorBox = new QCheckBox(moduleText("Rec.Pastor"), parent);
+		pastorBox->setChecked(!e.pastor.empty());
+		pastorCombo = new QComboBox(parent);
+		fillChannels(pastorCombo, e.pastor);
+		pastorRow->addWidget(pastorBox);
+		pastorRow->addWidget(pastorCombo, 1);
+		box->addLayout(pastorRow);
+		outrosBox = new QVBoxLayout();
+		outrosBox->setSpacing(6);
+		box->addLayout(outrosBox);
+		addOutro = new QPushButton(moduleText("Rec.AddOther"), parent);
+		addOutro->setFlat(true);
+		addOutro->setCursor(Qt::PointingHandCursor);
+		addOutro->setStyleSheet(
+			QStringLiteral("QPushButton { color: #A8A8A8; border: none; text-align: left; padding: 2px 0; }"
+				       "QPushButton:hover { color: #F2F2F2; }"));
+		auto *addRow = new QHBoxLayout();
+		addRow->addWidget(addOutro);
+		addRow->addStretch(1);
+		box->addLayout(addRow);
+		form->addRow(moduleText("Rec.Title"), box);
+		for (const std::string &id : e.outros) {
+			addOtherRow(id);
+		}
+		showSom();
+
+		connect(mesaBox, &QCheckBox::toggled, this, [this](bool) {
+			showSom();
+			changed();
+		});
+		connect(pastorBox, &QCheckBox::toggled, this, [this](bool) {
+			showSom();
+			changed();
+		});
+		connect(pastorCombo, &QComboBox::currentIndexChanged, this, [this](int) { changed(); });
+		connect(addOutro, &QPushButton::clicked, this, [this]() {
+			addOtherRow(std::string());
+			showSom();
+			changed();
+		});
+	}
+
+	void fillChannels(QComboBox *combo, const std::string &want)
+	{
+		for (const PlFaixaCanal &c : canais) {
+			combo->addItem(QString::fromStdString(c.nome), QString::fromStdString(c.id));
+		}
+		int at = combo->findData(QString::fromStdString(want));
+		combo->setCurrentIndex(at >= 0 ? at : 0);
+	}
+
+	void addOtherRow(const std::string &id)
+	{
+		auto *row = new QWidget(recordBox);
+		auto *layout = new QHBoxLayout(row);
+		layout->setContentsMargins(0, 0, 0, 0);
+		auto *combo = new QComboBox(row);
+		fillChannels(combo, id);
+		auto *remove = new QPushButton(moduleText("Rec.Remove"), row);
+		remove->setFlat(true);
+		remove->setStyleSheet(
+			QStringLiteral("QPushButton { color: #A8A8A8; border: none; padding: 2px 6px; }"));
+		layout->addWidget(combo, 1);
+		layout->addWidget(remove);
+		outrosBox->addWidget(row);
+		outros.push_back(combo);
+		connect(combo, &QComboBox::currentIndexChanged, this, [this](int) { changed(); });
+		connect(remove, &QPushButton::clicked, this, [this, row, combo]() {
+			outros.erase(std::remove(outros.begin(), outros.end(), combo), outros.end());
+			row->deleteLater();
+			showSom();
+			changed();
+		});
+	}
+
+	void showSom()
+	{
+		bool temCanal = !canais.empty();
+		pastorBox->setEnabled(temCanal);
+		pastorCombo->setEnabled(temCanal && pastorBox->isChecked());
+		int usadas = (mesaBox->isChecked() ? 1 : 0) + (pastorBox->isChecked() ? 1 : 0) + (int)outros.size();
+		addOutro->setVisible(temCanal && usadas < PL_FAIXAS_LIVRES);
+	}
+
+	PlFaixasEscolha somEscolhido() const
+	{
+		PlFaixasEscolha e;
+		e.mesa = mesaBox->isChecked();
+		if (pastorBox->isChecked() && pastorCombo->currentIndex() >= 0) {
+			e.pastor = pastorCombo->currentData().toString().toStdString();
+		}
+		for (QComboBox *combo : outros) {
+			std::string id = combo->currentData().toString().toStdString();
+			if (!id.empty() && id != e.pastor &&
+			    std::find(e.outros.begin(), e.outros.end(), id) == e.outros.end()) {
+				e.outros.push_back(id);
+			}
+		}
+		return e;
 	}
 
 	/* Uma gaveta fechada do Avançado: o título com a setinha; clicar abre. */
@@ -1565,36 +1689,6 @@ private:
 		extraText(form, box, "SimpleOutput", "RecRBSuffix", "Out.ReplaySuffix");
 		addRescale(form, box);
 
-		/* Faixas de som da gravação (RecTracks: um bit por faixa). Etapa 3: vira "Som gravado". */
-		extraTitle(form, box, "Out.TracksTitle");
-		config_t *p = obs_frontend_get_profile_config();
-		int tracks = p ? (int)config_get_int(p, section, "RecTracks") : 1;
-		auto *trackRow = new QHBoxLayout();
-		std::vector<QCheckBox *> trackBoxes;
-		for (int i = 0; i < 6; i++) {
-			auto *t = new QCheckBox(QString::number(i + 1), box);
-			t->setChecked((tracks & (1 << i)) != 0);
-			t->setStyleSheet(QStringLiteral("QCheckBox { color: #F2F2F2; }"));
-			connect(t, &QCheckBox::toggled, this, [this](bool) { changed(); });
-			trackRow->addWidget(t);
-			trackBoxes.push_back(t);
-		}
-		trackRow->addStretch(1);
-		form->addRow(moduleText("Out.Tracks"), trackRow);
-		extraHint(form, box, advancedMode ? "Out.TracksHintAdv" : "Out.TracksHint");
-		extraSaves.push_back([trackBoxes, section]() {
-			int bits = 0;
-			for (size_t i = 0; i < trackBoxes.size(); i++) {
-				if (trackBoxes[i]->isChecked()) {
-					bits |= 1 << i;
-				}
-			}
-			if (config_t *c = obs_frontend_get_profile_config()) {
-				config_set_int(c, section, "RecTracks", bits ? bits : 1);
-			}
-		});
-		addTrackNames(form, box);
-
 		addCustomRecording(drawer(into, parent, "Out.DrawerCustom"), parent);
 	}
 
@@ -1709,20 +1803,6 @@ private:
 		});
 		rescaleRes = extraEditable(form, parent, "AdvOut", "RecRescaleRes", "Out.RescaleSize", sizeItems(),
 					   QStringLiteral("1280x720"));
-	}
-
-	/* Os nomes das faixas de som (aparecem nos programas de edição). */
-	void addTrackNames(QFormLayout *form, QWidget *parent)
-	{
-		extraTitle(form, parent, "Out.TrackNamesTitle");
-		static const char *keys[6] = {"Track1Name", "Track2Name", "Track3Name",
-					      "Track4Name", "Track5Name", "Track6Name"};
-		static const char *titles[6] = {"Out.Track1", "Out.Track2", "Out.Track3",
-						"Out.Track4", "Out.Track5", "Out.Track6"};
-		for (int i = 0; i < 6; i++) {
-			extraText(form, parent, "AdvOut", keys[i], titles[i]);
-		}
-		extraHint(form, parent, "Out.TrackNamesHint");
 	}
 
 	/* Gravação personalizada (FFmpeg): outro formato, outro codificador ou mandar para um endereço. */
@@ -1959,6 +2039,13 @@ private:
 	QLabel *customHint = nullptr;
 	QLabel *example = nullptr;
 	QComboBox *rescaleRes = nullptr;
+	std::vector<PlFaixaCanal> canais;
+	QCheckBox *mesaBox = nullptr;
+	QCheckBox *pastorBox = nullptr;
+	QComboBox *pastorCombo = nullptr;
+	QVBoxLayout *outrosBox = nullptr;
+	QPushButton *addOutro = nullptr;
+	std::vector<QComboBox *> outros;
 	QCheckBox *vertical = nullptr;
 	QCheckBox *rescaleOn = nullptr;
 	QCheckBox *customOn = nullptr;
@@ -3619,6 +3706,7 @@ void pl_multistream_ui_load(void)
 	});
 	timer->start(1000);
 	obs_frontend_add_event_callback(frontendEvent, nullptr);
+	pl_faixas_load();
 }
 
 void pl_destinations_window_open(QWidget *parent)

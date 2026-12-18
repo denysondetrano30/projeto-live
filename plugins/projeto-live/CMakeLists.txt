@@ -38,6 +38,8 @@ target_sources(
     mesa-teste.h
     somun-central.cpp
     somun-central.h
+    somun-faixas.cpp
+    somun-faixas.h
     somun-mixes.cpp
     somun-mixes.h
     somun-som.cpp
