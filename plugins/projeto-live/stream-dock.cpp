@@ -24,6 +24,7 @@
  */
 
 #include "stream-dock.h"
+#include "pl-account.h"
 
 #include <obs-frontend-api.h>
 #include <obs-module.h>
@@ -933,6 +934,72 @@ void writeOut(const OutSettings &out)
 	}
 }
 
+/* ---------- Pedido 11 (18/12): nome do arquivo da gravação ---------- */
+
+const char *DATE_NAME = "%CCYY-%MM-%DD %hh-%mm-%ss";
+
+/* O nome do culto de hoje (do Diretor), sem o que não pode em nome de arquivo. */
+QString cultoForFile()
+{
+	PLRoteiro r;
+	if (!pl_account_roteiro(r)) {
+		return QString();
+	}
+	QString name = r.nome;
+	for (QChar bad : QStringLiteral("\\/:*?\"<>|%")) {
+		name.remove(bad);
+	}
+	return name.simplified();
+}
+
+/* "culto" (Culto + data, o padrão), "date" (Data e hora) ou "custom" (Personalizado). */
+QString recNameMode()
+{
+	config_t *p = obs_frontend_get_profile_config();
+	if (!p) {
+		return QStringLiteral("culto");
+	}
+	const char *mode = config_get_string(p, "SomunOut", "RecName");
+	if (mode && *mode) {
+		return QString::fromUtf8(mode);
+	}
+	/* Antes do pedido 11: quem já tinha um nome próprio fica no Personalizado. */
+	const char *now = config_get_string(p, "Output", "FilenameFormatting");
+	if (config_has_user_value(p, "Output", "FilenameFormatting") && now && *now && strcmp(now, DATE_NAME) != 0) {
+		return QStringLiteral("custom");
+	}
+	return QStringLiteral("culto");
+}
+
+QString recNameFormat(const QString &mode, const QString &custom)
+{
+	if (mode == QStringLiteral("custom")) {
+		return custom.trimmed().isEmpty() ? QString::fromUtf8(DATE_NAME) : custom.trimmed();
+	}
+	if (mode == QStringLiteral("culto")) {
+		QString culto = cultoForFile();
+		if (!culto.isEmpty()) {
+			return culto + QStringLiteral(" %CCYY-%MM-%DD %hh-%mm");
+		}
+	}
+	return QString::fromUtf8(DATE_NAME);
+}
+
+/* Na hora de gravar: põe o nome do culto de agora no nome do arquivo. */
+void applyRecName()
+{
+	config_t *p = obs_frontend_get_profile_config();
+	if (!p) {
+		return;
+	}
+	QString mode = recNameMode();
+	config_set_string(p, "SomunOut", "RecName", mode.toUtf8().constData());
+	if (mode != QStringLiteral("custom")) {
+		config_set_string(p, "Output", "FilenameFormatting",
+				  recNameFormat(mode, QString()).toUtf8().constData());
+	}
+}
+
 /*
  * A parte "Qualidade" + "Gravação" da janela. Lê a aba Saída ao abrir; commit() grava de volta.
  */
@@ -965,8 +1032,10 @@ public:
 
 		/* Pedido 11 (18/12): taxa de bits, codificador, predefinição e som vão para a aba Avançado. */
 		advanced = new QWidget(this);
-		auto *form = new QFormLayout(advanced);
-		form->setContentsMargins(14, 0, 0, 0);
+		advLayout = new QVBoxLayout(advanced);
+		advLayout->setContentsMargins(0, 0, 0, 0);
+		advLayout->setSpacing(2);
+		QFormLayout *form = drawer(advLayout, advanced, "Out.DrawerImage");
 		bitrate = new QSpinBox(advanced);
 		bitrate->setRange(500, 50000);
 		bitrate->setSingleStep(500);
@@ -990,7 +1059,7 @@ public:
 		form->addRow(moduleText("Out.Encoder"), encoder);
 		form->addRow(moduleText("Out.Preset"), preset);
 		form->addRow(moduleText("Out.Audio"), audio);
-		addStreamExtras(form, advanced);
+		addStreamExtras(advLayout, advanced);
 		/* advanced fica fora deste layout: a janela põe na aba Avançado. */
 		fillPresets(out.preset);
 
@@ -1031,6 +1100,7 @@ public:
 		rec->addLayout(recRow);
 
 		auto *recForm = new QFormLayout();
+		recForm->setVerticalSpacing(10);
 		auto *pathRow = new QHBoxLayout();
 		path = new QLineEdit(QDir::toNativeSeparators(out.recPath), recordBox);
 		path->setReadOnly(true);
@@ -1040,25 +1110,99 @@ public:
 		pathRow->addWidget(change);
 		pathRow->addWidget(open);
 		recForm->addRow(moduleText("Out.Folder"), pathRow);
-		format = new QComboBox(recordBox);
-		format->addItem(moduleText("Out.FormatMkv"), QStringLiteral("mkv"));
-		format->addItem(moduleText("Out.FormatMp4"), QStringLiteral("mp4"));
-		if (format->findData(out.recFormat) < 0) {
-			format->addItem(out.recFormat.toUpper(), out.recFormat);
+
+		/* Nome do arquivo: Culto + data / Data e hora / Personalizado, com o exemplo embaixo. */
+		config_t *profile = obs_frontend_get_profile_config();
+		QString mode = recNameMode();
+		const char *savedCustom = profile ? config_get_string(profile, "SomunOut", "RecNameCustom") : nullptr;
+		const char *nowName = profile ? config_get_string(profile, "Output", "FilenameFormatting") : nullptr;
+		QString customStart = savedCustom && *savedCustom                   ? QString::fromUtf8(savedCustom)
+				      : mode == QStringLiteral("custom") && nowName ? QString::fromUtf8(nowName)
+										    : QString::fromUtf8(DATE_NAME);
+		auto *nameBox = new QVBoxLayout();
+		nameBox->setSpacing(6);
+		nameGroup = chipRow(nameBox, {moduleText("Out.NameCulto"), moduleText("Out.NameDate"),
+					      moduleText("Out.NameCustom")});
+		nameGroup->button(mode == QStringLiteral("date")     ? 1
+				  : mode == QStringLiteral("custom") ? 2
+								     : 0)
+			->setChecked(true);
+		customName = new QLineEdit(customStart, recordBox);
+		nameBox->addWidget(customName);
+		customHint = new QLabel(moduleText("Out.FileNameHint"), recordBox);
+		customHint->setWordWrap(true);
+		customHint->setStyleSheet(QStringLiteral("color: #8C8C8C; font-size: 11px;"));
+		nameBox->addWidget(customHint);
+		example = new QLabel(recordBox);
+		example->setStyleSheet(QStringLiteral("color: #8C8C8C;"));
+		example->setTextInteractionFlags(Qt::TextSelectableByMouse);
+		nameBox->addWidget(example);
+		recForm->addRow(moduleText("Out.NameTitle"), nameBox);
+		connect(nameGroup, &QButtonGroup::idClicked, this, [this](int) {
+			showName();
+			changed();
+		});
+		connect(customName, &QLineEdit::textEdited, this, [this](const QString &) {
+			showName();
+			changed();
+		});
+		extraSaves.push_back([this]() {
+			config_t *c = obs_frontend_get_profile_config();
+			if (!c) {
+				return;
+			}
+			static const char *modes[3] = {"culto", "date", "custom"};
+			int at = std::clamp(nameGroup->checkedId(), 0, 2);
+			QString format = recNameFormat(QString::fromUtf8(modes[at]), customName->text());
+			config_set_string(c, "SomunOut", "RecName", modes[at]);
+			config_set_string(c, "SomunOut", "RecNameCustom",
+					  customName->text().trimmed().toUtf8().constData());
+			config_set_string(c, "Output", "FilenameFormatting", format.toUtf8().constData());
+		});
+
+		/* Formato: MP4 seguro (não perde se a luz cair) ou MKV. */
+		auto *formatBox = new QVBoxLayout();
+		formatGroup = chipRow(formatBox, {moduleText("Out.FormatSafe"), moduleText("Out.FormatMkv")});
+		formatGroup->button(0)->setToolTip(moduleText("Out.FormatSafeTip"));
+		if (out.recFormat == QStringLiteral("mkv")) {
+			formatGroup->button(1)->setChecked(true);
+		} else if (out.recFormat == QStringLiteral("hybrid_mp4") || out.recFormat == QStringLiteral("mp4")) {
+			formatGroup->button(0)->setChecked(true);
 		}
-		format->setCurrentIndex(format->findData(out.recFormat));
-		recForm->addRow(moduleText("Out.Format"), format);
+		recForm->addRow(moduleText("Out.Format"), formatBox);
+		connect(formatGroup, &QButtonGroup::idClicked, this, [this](int) {
+			showName();
+			changed();
+		});
+
+		/* Tamanho: igual à transmissão ou 720p (o "gravar em outra resolução"). */
+		auto *sizeBox = new QVBoxLayout();
+		sizeGroup = chipRow(sizeBox, {moduleText("Out.SizeSame"), moduleText("Out.Size720")});
+		recForm->addRow(moduleText("Out.SizeTitle"), sizeBox);
+
 		vertical = new QCheckBox(moduleText("Out.RecordVertical"), recordBox);
 		vertical->setChecked(pl_vertical_pref("record"));
 		recForm->addRow(QString(), vertical);
+
+		addReplay(recForm, recordBox);
+
 		auto *fix = new QPushButton(moduleText("Out.Fix"), recordBox);
 		auto *fixRow = new QHBoxLayout();
 		fixRow->addWidget(fix);
 		fixRow->addStretch(1);
 		recForm->addRow(moduleText("Out.Stuck"), fixRow);
 		rec->addLayout(recForm);
-		addRecordExtras(rec, recordBox);
-		/* recordBox fica fora deste layout: a janela põe a gravação depois dos destinos. */
+		/* O que é raro na gravação vai para as gavetas do Avançado. */
+		addRecordExtras(advLayout, advanced);
+		sizeGroup->button(rescaleOn->isChecked() ? 1 : 0)->setChecked(true);
+		connect(sizeGroup, &QButtonGroup::idClicked, this, [this](int i) {
+			rescaleOn->setChecked(i == 1);
+			if (i == 1 && rescaleRes) {
+				rescaleRes->setCurrentText(QStringLiteral("1280x720"));
+			}
+			changed();
+		});
+		showName();
 
 		connect(change, &QPushButton::clicked, this, [this]() {
 			QString dir = QFileDialog::getExistingDirectory(this, moduleText("Out.Folder"), out.recPath);
@@ -1070,7 +1214,6 @@ public:
 		});
 		connect(open, &QPushButton::clicked, this,
 			[this]() { QDesktopServices::openUrl(QUrl::fromLocalFile(out.recPath)); });
-		connect(format, &QComboBox::currentIndexChanged, this, [this](int) { changed(); });
 		connect(vertical, &QCheckBox::toggled, this, [this](bool) { changed(); });
 		connect(fix, &QPushButton::clicked, this, []() {
 			if (QObject *main = static_cast<QObject *>(obs_frontend_get_main_window())) {
@@ -1107,7 +1250,10 @@ public:
 		out.preset = preset->currentData().toString();
 		out.audio = audio->currentData().toInt();
 		out.recQuality = recGroup->checkedId() < 0 ? 1 : recGroup->checkedId();
-		out.recFormat = format->currentData().toString();
+		if (formatGroup->checkedId() >= 0) {
+			out.recFormat = formatGroup->checkedId() == 1 ? QStringLiteral("mkv")
+								      : QStringLiteral("hybrid_mp4");
+		}
 		writeOut(out);
 		pl_vertical_set_pref("record", vertical->isChecked());
 	}
@@ -1244,21 +1390,134 @@ private:
 		return label;
 	}
 
-	/* Transmissão › Avançado: atraso, volta sozinha (a nossa transmissão lê de "SomunOut") e rede. */
-	void addStreamExtras(QFormLayout *form, QWidget *parent)
+	/* Uma gaveta fechada do Avançado: o título com a setinha; clicar abre. */
+	QFormLayout *drawer(QVBoxLayout *into, QWidget *parent, const char *title)
 	{
-		extraTitle(form, parent, "Out.DelayTitle");
+		auto *head = new QToolButton(parent);
+		head->setText(moduleText(title));
+		head->setCheckable(true);
+		head->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+		head->setArrowType(Qt::RightArrow);
+		head->setStyleSheet(QStringLiteral(
+			"QToolButton { border: none; color: #F2F2F2; font-weight: 600; padding: 8px 0 4px 0; }"));
+		into->addWidget(head);
+		auto *box = new QWidget(parent);
+		auto *form = new QFormLayout(box);
+		form->setContentsMargins(20, 0, 0, 8);
+		box->hide();
+		into->addWidget(box);
+		connect(head, &QToolButton::toggled, this, [head, box](bool open) {
+			head->setArrowType(open ? Qt::DownArrow : Qt::RightArrow);
+			box->setVisible(open);
+		});
+		return form;
+	}
+
+	/* Escolhas em pílulas, uma do lado da outra (só uma marcada). */
+	QButtonGroup *chipRow(QVBoxLayout *into, const QStringList &labels)
+	{
+		auto *row = new QHBoxLayout();
+		row->setSpacing(6);
+		auto *group = new QButtonGroup(this);
+		for (int i = 0; i < labels.size(); i++) {
+			auto *b = new QPushButton(labels[i], this);
+			b->setCheckable(true);
+			b->setMinimumHeight(30);
+			b->setStyleSheet(QStringLiteral(
+				"QPushButton{background:#232323;color:#F2F2F2;border:1px solid #3A3A3A;border-radius:15px;padding:4px 14px;}"
+				"QPushButton:checked{background:#FFFFFF;color:#141414;border-color:#FFFFFF;}"));
+			group->addButton(b, i);
+			row->addWidget(b);
+		}
+		row->addStretch(1);
+		into->addLayout(row);
+		return group;
+	}
+
+	/* O exemplo do nome ("Culto de Domingo 2026-12-20 19-00.mp4") e o campo do Personalizado. */
+	void showName()
+	{
+		static const char *modes[3] = {"culto", "date", "custom"};
+		int at = std::clamp(nameGroup->checkedId(), 0, 2);
+		customName->setVisible(at == 2);
+		customHint->setVisible(at == 2 && !customHint->text().isEmpty());
+		QString format = recNameFormat(QString::fromUtf8(modes[at]), customName->text());
+		const char *ext = formatGroup->checkedId() == 1 ? "mkv" : "mp4";
+		char *name = os_generate_formatted_filename(ext, true, format.toUtf8().constData());
+		example->setText(QString::fromUtf8(name ? name : ""));
+		bfree(name);
+	}
+
+	/* Replay: ligar e quanto tempo guarda (15, 30 ou 60 s). */
+	void addReplay(QFormLayout *form, QWidget *parent)
+	{
+		const char *section = outAdvanced() ? "AdvOut" : "SimpleOutput";
+		auto *box = new QVBoxLayout();
+		box->setSpacing(6);
+		auto *on = new QCheckBox(moduleText("Out.ReplayOn"), parent);
+		on->setChecked(profileBool(section, "RecRB", false));
+		on->setStyleSheet(QStringLiteral("QCheckBox { color: #F2F2F2; }"));
+		box->addWidget(on);
+		QButtonGroup *time =
+			chipRow(box, {QStringLiteral("15 s"), QStringLiteral("30 s"), QStringLiteral("60 s")});
+		static const int seconds[3] = {15, 30, 60};
+		int now = profileInt(section, "RecRBTime", 20);
+		for (int i = 0; i < 3; i++) {
+			if (seconds[i] == now) {
+				time->button(i)->setChecked(true);
+			}
+		}
+		auto *hint = new QLabel(moduleText("Out.ReplayHint"), parent);
+		hint->setStyleSheet(QStringLiteral("color: #8C8C8C; font-size: 11px;"));
+		hint->setVisible(!hint->text().isEmpty());
+		box->addWidget(hint);
+		form->addRow(moduleText("Out.ReplayTitle"), box);
+		auto showOn = [on, time, hint]() {
+			for (QAbstractButton *b : time->buttons()) {
+				b->setEnabled(on->isChecked());
+			}
+			hint->setEnabled(on->isChecked());
+			/* Ligou sem tempo escolhido: 30 s. */
+			if (on->isChecked() && time->checkedId() < 0) {
+				time->button(1)->setChecked(true);
+			}
+		};
+		showOn();
+		connect(on, &QCheckBox::toggled, this, [this, showOn](bool) {
+			showOn();
+			changed();
+		});
+		connect(time, &QButtonGroup::idClicked, this, [this](int) { changed(); });
+		extraSaves.push_back([on, time, section]() {
+			if (config_t *c = obs_frontend_get_profile_config()) {
+				config_set_bool(c, section, "RecRB", on->isChecked());
+				if (time->checkedId() >= 0) {
+					config_set_int(c, section, "RecRBTime", seconds[time->checkedId()]);
+				}
+			}
+		});
+	}
+
+	/* Avançado › Quando a internet falha, Atraso e Rede (a nossa transmissão lê de "SomunOut"). */
+	void addStreamExtras(QVBoxLayout *into, QWidget *parent)
+	{
+		QFormLayout *form = drawer(into, parent, "Out.DrawerNet");
+		extraBool(form, parent, "SomunOut", "Reconnect", "Out.Reconnect", true);
+		extraInt(form, parent, "SomunOut", "RetryDelay", "Out.RetryDelay", 1, 30, QStringLiteral(" s"), 10);
+		extraInt(form, parent, "SomunOut", "MaxRetries", "Out.MaxRetries", 1, 10000, QString(), 20);
+		extraBool(form, parent, "Output", "DynamicBitrate", "Out.DynBitrate");
+#ifdef _WIN32
+		extraBool(form, parent, "Output", "LowLatencyEnable", "Out.LowLatency");
+		extraBool(form, parent, "Output", "NewSocketLoopEnable", "Out.NewSocket");
+#endif
+
+		form = drawer(into, parent, "Out.DrawerDelay");
 		extraBool(form, parent, "Output", "DelayEnable", "Out.Delay");
 		extraInt(form, parent, "Output", "DelaySec", "Out.DelaySec", 1, 1800, QStringLiteral(" s"), 20);
 		extraBool(form, parent, "Output", "DelayPreserve", "Out.DelayPreserve", true);
 		extraHint(form, parent, "Out.DelayHint");
 
-		extraTitle(form, parent, "Out.ReconnectTitle");
-		extraBool(form, parent, "SomunOut", "Reconnect", "Out.Reconnect", true);
-		extraInt(form, parent, "SomunOut", "RetryDelay", "Out.RetryDelay", 1, 30, QStringLiteral(" s"), 10);
-		extraInt(form, parent, "SomunOut", "MaxRetries", "Out.MaxRetries", 1, 10000, QString(), 20);
-
-		extraTitle(form, parent, "Out.NetworkTitle");
+		form = drawer(into, parent, "Out.DrawerNetwork");
 		std::vector<std::pair<QString, QString>> addresses = {
 			{moduleText("Out.BindDefault"), QStringLiteral("default")}};
 		obs_properties_t *props = obs_get_output_properties("rtmp_output");
@@ -1277,53 +1536,36 @@ private:
 			    {{moduleText("Out.IPBoth"), QStringLiteral("IPv4+IPv6")},
 			     {QStringLiteral("IPv4"), QStringLiteral("IPv4")},
 			     {QStringLiteral("IPv6"), QStringLiteral("IPv6")}});
-#ifdef _WIN32
-		extraBool(form, parent, "Output", "NewSocketLoopEnable", "Out.NewSocket");
-		extraBool(form, parent, "Output", "LowLatencyEnable", "Out.LowLatency");
-#endif
-		extraBool(form, parent, "Output", "DynamicBitrate", "Out.DynBitrate");
 		extraHint(form, parent, "Out.NetworkHint");
 	}
 
-	/* Gravação › Mais opções: últimos minutos, nomes dos arquivos, faixas de som e dividir. */
-	void addRecordExtras(QVBoxLayout *rec, QWidget *parent)
+	/* Avançado › Arquivos de gravação e Gravação personalizada. */
+	void addRecordExtras(QVBoxLayout *into, QWidget *parent)
 	{
 		bool advancedMode = outAdvanced();
 		const char *section = advancedMode ? "AdvOut" : "SimpleOutput";
+		QFormLayout *form = drawer(into, parent, "Out.DrawerFiles");
+		QWidget *box = parent;
 
-		auto *more = new QToolButton(parent);
-		more->setText(moduleText("Out.RecordMore"));
-		more->setCheckable(true);
-		more->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-		more->setArrowType(Qt::RightArrow);
-		more->setStyleSheet(QStringLiteral("QToolButton { border: none; color: #A8A8A8; padding: 0; }"));
-		rec->addWidget(more);
-		auto *box = new QWidget(parent);
-		auto *form = new QFormLayout(box);
-		form->setContentsMargins(14, 0, 0, 0);
-		box->hide();
-		rec->addWidget(box);
-		connect(more, &QToolButton::toggled, this, [more, box](bool open) {
-			more->setArrowType(open ? Qt::DownArrow : Qt::RightArrow);
-			box->setVisible(open);
-		});
-
-		extraTitle(form, box, "Out.ReplayTitle");
-		extraBool(form, box, section, "RecRB", "Out.Replay");
-		extraInt(form, box, section, "RecRBTime", "Out.ReplayTime", 5, 21600, QStringLiteral(" s"), 20);
+		/* Dividir a gravação: só existe no modo de saída avançado. */
+		if (advancedMode) {
+			extraBool(form, box, "AdvOut", "RecSplitFile", "Out.Split");
+			extraChoice(form, box, "AdvOut", "RecSplitFileType", "Out.SplitType",
+				    {{moduleText("Out.SplitTime"), QStringLiteral("Time")},
+				     {moduleText("Out.SplitSize"), QStringLiteral("Size")},
+				     {moduleText("Out.SplitManual"), QStringLiteral("Manual")}});
+			extraInt(form, box, "AdvOut", "RecSplitFileTime", "Out.SplitMinutes", 1, 525600,
+				 QStringLiteral(" min"), 15);
+			extraInt(form, box, "AdvOut", "RecSplitFileSize", "Out.SplitMegs", 20, 8192000,
+				 QStringLiteral(" MB"), 2048);
+		}
+		extraBool(form, box, "Output", "OverwriteIfExists", "Out.Overwrite");
 		extraInt(form, box, section, "RecRBSize", "Out.ReplaySize", 10, 32768, QStringLiteral(" MB"), 512);
 		extraText(form, box, "SimpleOutput", "RecRBPrefix", "Out.ReplayPrefix");
 		extraText(form, box, "SimpleOutput", "RecRBSuffix", "Out.ReplaySuffix");
-		extraHint(form, box, "Out.ReplayHint");
+		addRescale(form, box);
 
-		extraTitle(form, box, "Out.FilesTitle");
-		extraText(form, box, "Output", "FilenameFormatting", "Out.FileName");
-		extraHint(form, box, "Out.FileNameHint");
-		extraBool(form, box, section, advancedMode ? "RecFileNameWithoutSpace" : "FileNameWithoutSpace",
-			  "Out.NoSpace");
-		extraBool(form, box, "Output", "OverwriteIfExists", "Out.Overwrite");
-
-		/* Faixas de som da gravação (RecTracks: um bit por faixa). */
+		/* Faixas de som da gravação (RecTracks: um bit por faixa). Etapa 3: vira "Som gravado". */
 		extraTitle(form, box, "Out.TracksTitle");
 		config_t *p = obs_frontend_get_profile_config();
 		int tracks = p ? (int)config_get_int(p, section, "RecTracks") : 1;
@@ -1351,24 +1593,9 @@ private:
 				config_set_int(c, section, "RecTracks", bits ? bits : 1);
 			}
 		});
-
-		/* Dividir a gravação: só existe no modo de saída avançado. */
-		if (advancedMode) {
-			extraTitle(form, box, "Out.SplitTitle");
-			extraBool(form, box, "AdvOut", "RecSplitFile", "Out.Split");
-			extraChoice(form, box, "AdvOut", "RecSplitFileType", "Out.SplitType",
-				    {{moduleText("Out.SplitTime"), QStringLiteral("Time")},
-				     {moduleText("Out.SplitSize"), QStringLiteral("Size")},
-				     {moduleText("Out.SplitManual"), QStringLiteral("Manual")}});
-			extraInt(form, box, "AdvOut", "RecSplitFileTime", "Out.SplitMinutes", 1, 525600,
-				 QStringLiteral(" min"), 15);
-			extraInt(form, box, "AdvOut", "RecSplitFileSize", "Out.SplitMegs", 20, 8192000,
-				 QStringLiteral(" MB"), 2048);
-		}
-
-		addRescale(form, box);
 		addTrackNames(form, box);
-		addCustomRecording(form, box);
+
+		addCustomRecording(drawer(into, parent, "Out.DrawerCustom"), parent);
 	}
 
 	/* Do modo simples para o completo: leva junto o que a pessoa já tinha escolhido na gravação. */
@@ -1464,16 +1691,13 @@ private:
 		return items;
 	}
 
-	/* Gravar num tamanho diferente da imagem (ex.: transmitir em 1080p e gravar em 720p). */
+	/* Gravar num tamanho diferente da imagem (a escolha "720p (menor)" da aba Gravação). */
 	void addRescale(QFormLayout *form, QWidget *parent)
 	{
-		extraTitle(form, parent, "Out.RescaleTitle");
 		int filter = profileInt("AdvOut", "RecRescaleFilter", OBS_SCALE_DISABLE);
-		rescaleOn = new QCheckBox(moduleText("Out.Rescale"), parent);
+		rescaleOn = new QCheckBox(parent);
 		rescaleOn->setChecked(outAdvanced() && filter != OBS_SCALE_DISABLE);
-		rescaleOn->setStyleSheet(QStringLiteral("QCheckBox { color: #F2F2F2; }"));
-		form->addRow(QString(), rescaleOn);
-		connect(rescaleOn, &QCheckBox::toggled, this, [this](bool) { changed(); });
+		rescaleOn->hide();
 		QCheckBox *on = rescaleOn;
 		extraSaves.push_back([on, filter]() {
 			if (config_t *c = obs_frontend_get_profile_config()) {
@@ -1483,9 +1707,8 @@ private:
 				config_set_int(c, "AdvOut", "RecRescaleFilter", value);
 			}
 		});
-		extraEditable(form, parent, "AdvOut", "RecRescaleRes", "Out.RescaleSize", sizeItems(),
-			      QStringLiteral("1280x720"));
-		extraHint(form, parent, "Out.RescaleHint");
+		rescaleRes = extraEditable(form, parent, "AdvOut", "RecRescaleRes", "Out.RescaleSize", sizeItems(),
+					   QStringLiteral("1280x720"));
 	}
 
 	/* Os nomes das faixas de som (aparecem nos programas de edição). */
@@ -1505,7 +1728,6 @@ private:
 	/* Gravação personalizada (FFmpeg): outro formato, outro codificador ou mandar para um endereço. */
 	void addCustomRecording(QFormLayout *form, QWidget *parent)
 	{
-		extraTitle(form, parent, "Out.FFTitle");
 		config_t *p = obs_frontend_get_profile_config();
 		const char *type = p ? config_get_string(p, "AdvOut", "RecType") : nullptr;
 		customOn = new QCheckBox(moduleText("Out.FFOn"), parent);
@@ -1729,7 +1951,14 @@ private:
 	QWidget *advanced = nullptr;
 	QWidget *recordBox = nullptr;
 	QLineEdit *path = nullptr;
-	QComboBox *format = nullptr;
+	QVBoxLayout *advLayout = nullptr;
+	QButtonGroup *nameGroup = nullptr;
+	QButtonGroup *formatGroup = nullptr;
+	QButtonGroup *sizeGroup = nullptr;
+	QLineEdit *customName = nullptr;
+	QLabel *customHint = nullptr;
+	QLabel *example = nullptr;
+	QComboBox *rescaleRes = nullptr;
 	QCheckBox *vertical = nullptr;
 	QCheckBox *rescaleOn = nullptr;
 	QCheckBox *customOn = nullptr;
@@ -3351,6 +3580,9 @@ QTimer *timer = nullptr;
 
 void frontendEvent(enum obs_frontend_event event, void *)
 {
+	if (event == OBS_FRONTEND_EVENT_RECORDING_STARTING || event == OBS_FRONTEND_EVENT_REPLAY_BUFFER_STARTING) {
+		applyRecName();
+	}
 	if (event == OBS_FRONTEND_EVENT_EXIT) {
 		if (timer) {
 			timer->stop();
