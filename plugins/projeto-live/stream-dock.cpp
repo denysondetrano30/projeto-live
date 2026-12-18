@@ -77,6 +77,7 @@
 #include <QSignalBlocker>
 #include <QSlider>
 #include <QSpinBox>
+#include <QTabWidget>
 #include <QStatusBar>
 #include <QStringList>
 #include <QTimer>
@@ -638,6 +639,70 @@ void measureUpload(QPointer<QObject> receiver, std::shared_ptr<std::atomic<bool>
  */
 const int QUALITY_KBPS[3] = {3000, 6000, 9000};
 
+/* Pedido 11 (18/12): o último teste de internet fica guardado para o topo da aba Transmissão. */
+void saveInternetTest(double mbps)
+{
+	config_t *c = obs_frontend_get_user_config();
+	if (!c || mbps <= 0.0) {
+		return;
+	}
+	config_set_double(c, "Somun", "InternetMbps", mbps);
+	QByteArray when = QDateTime::currentDateTime().toString(Qt::ISODate).toUtf8();
+	config_set_string(c, "Somun", "InternetWhen", when.constData());
+	config_save_safe(c, "tmp", nullptr);
+}
+
+/* Destinos marcados no formato de agora (cada um manda a própria cópia). */
+int markedDestinations()
+{
+	int marked = 0;
+	for (size_t i = 0; i < pl_multistream_count(); i++) {
+		pl_dest_info info;
+		if (pl_multistream_get(i, &info) && info.enabled && pl_multistream_dest_in_format(&info) &&
+		    !pl_multistream_dest_skipped(&info)) {
+			marked++;
+		}
+	}
+	return marked;
+}
+
+/* "testada hoje 15:10" e "subida 18 Mb/s · aguenta a qualidade Alta e 3 destinos". */
+void internetSummary(QString &when, QString &result, bool &bad)
+{
+	bad = false;
+	config_t *c = obs_frontend_get_user_config();
+	double mbps = c ? config_get_double(c, "Somun", "InternetMbps") : 0.0;
+	const char *raw = c ? config_get_string(c, "Somun", "InternetWhen") : nullptr;
+	QDateTime at = QDateTime::fromString(QString::fromUtf8(raw ? raw : ""), Qt::ISODate);
+	if (mbps <= 0.0 || !at.isValid()) {
+		when = moduleText("Net.Never");
+		result.clear();
+		return;
+	}
+	QString time = at.toString(QStringLiteral("HH:mm"));
+	when = at.date() == QDate::currentDate()
+		       ? moduleText("Net.Today").arg(time)
+		       : moduleText("Net.Day").arg(at.toString(QStringLiteral("dd/MM")), time);
+	QString speed = mbps >= 10.0 ? QString::number((int)std::lround(mbps))
+				     : QString::number(mbps, 'f', 1).replace('.', ',');
+	double usable = mbps * 0.75;
+	int copies = std::max(markedDestinations(), 1);
+	int best = -1;
+	for (int i = 0; i < 3; i++) {
+		if (copies * (QUALITY_KBPS[i] / 1000.0 + 0.2) <= usable) {
+			best = i;
+		}
+	}
+	const char *names[3] = {"Out.Light", "Out.Good", "Out.High"};
+	if (best < 0) {
+		bad = true;
+		result = moduleText("Net.Weak").arg(speed);
+		return;
+	}
+	int many = (int)(usable / (QUALITY_KBPS[best] / 1000.0 + 0.2));
+	result = moduleText("Net.Fits").arg(speed, moduleText(names[best])).arg(many);
+}
+
 struct EncoderChoice {
 	QString label;
 	QString simple; /* nome no modo Simples (x264, nvenc, qsv, amd) */
@@ -880,7 +945,7 @@ public:
 		layout->setContentsMargins(0, 0, 0, 0);
 		layout->setSpacing(8);
 
-		layout->addWidget(sectionTitle(moduleText("Out.StreamTitle")));
+		layout->addWidget(sectionTitle(moduleText("Out.QualityTitle")));
 		auto *row = new QHBoxLayout();
 		row->setSpacing(0);
 		qualityGroup = new QButtonGroup(this);
@@ -898,15 +963,8 @@ public:
 		qualityHint->setStyleSheet(QStringLiteral("color: #8C8C8C;"));
 		layout->addWidget(qualityHint);
 
-		/* Avançado (fechado): taxa de bits, codificador, predefinição e som. */
-		auto *more = new QToolButton(this);
-		more->setText(moduleText("Out.Advanced"));
-		more->setCheckable(true);
-		more->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-		more->setArrowType(Qt::RightArrow);
-		more->setStyleSheet(QStringLiteral("QToolButton { border: none; color: #A8A8A8; padding: 0; }"));
-		layout->addWidget(more);
-		auto *advanced = new QWidget(this);
+		/* Pedido 11 (18/12): taxa de bits, codificador, predefinição e som vão para a aba Avançado. */
+		advanced = new QWidget(this);
 		auto *form = new QFormLayout(advanced);
 		form->setContentsMargins(14, 0, 0, 0);
 		bitrate = new QSpinBox(advanced);
@@ -933,12 +991,7 @@ public:
 		form->addRow(moduleText("Out.Preset"), preset);
 		form->addRow(moduleText("Out.Audio"), audio);
 		addStreamExtras(form, advanced);
-		advanced->hide();
-		layout->addWidget(advanced);
-		connect(more, &QToolButton::toggled, this, [more, advanced](bool open) {
-			more->setArrowType(open ? Qt::DownArrow : Qt::RightArrow);
-			advanced->setVisible(open);
-		});
+		/* advanced fica fora deste layout: a janela põe na aba Avançado. */
 		fillPresets(out.preset);
 
 		connect(qualityGroup, &QButtonGroup::idClicked, this,
@@ -958,9 +1011,9 @@ public:
 		/* Gravação. */
 		recordBox = new QWidget(this);
 		auto *rec = new QVBoxLayout(recordBox);
-		rec->setContentsMargins(0, 10, 0, 0);
+		rec->setContentsMargins(0, 0, 0, 0);
 		rec->setSpacing(8);
-		rec->addWidget(sectionTitle(moduleText("Out.RecordTitle")));
+		rec->addWidget(sectionTitle(moduleText("Out.QualityTitle")));
 		auto *recRow = new QHBoxLayout();
 		recRow->setSpacing(0);
 		recGroup = new QButtonGroup(this);
@@ -1027,6 +1080,7 @@ public:
 	}
 
 	QWidget *recordPart() const { return recordBox; }
+	QWidget *advancedPart() const { return advanced; }
 
 	/* O Conferir já gravou esta qualidade ("Usar Alta"): só mostra, sem marcar como mudada. */
 	void qualitySaved(int kbps)
@@ -1672,6 +1726,7 @@ private:
 	QComboBox *encoder = nullptr;
 	QComboBox *preset = nullptr;
 	QComboBox *audio = nullptr;
+	QWidget *advanced = nullptr;
 	QWidget *recordBox = nullptr;
 	QLineEdit *path = nullptr;
 	QComboBox *format = nullptr;
@@ -2035,29 +2090,29 @@ public:
 	{
 		setObjectName("plDestCard");
 		setCursor(Qt::PointingHandCursor);
-		setMinimumHeight(96);
+		setMinimumHeight(78);
 		auto *layout = new QVBoxLayout(this);
-		layout->setContentsMargins(14, 12, 14, 12);
-		layout->setSpacing(4);
-		auto *top = new QHBoxLayout();
+		layout->setContentsMargins(8, 10, 8, 10);
+		layout->setSpacing(3);
 		name = new QLabel(this);
+		name->setAlignment(Qt::AlignCenter);
 		QFont bold = name->font();
 		bold.setBold(true);
-		bold.setPointSizeF(bold.pointSizeF() + 1.5);
 		name->setFont(bold);
-		top->addWidget(name, 1);
-		format = new QLabel(this);
-		format->setStyleSheet(QStringLiteral("color: #8C8C8C;"));
-		top->addWidget(format);
-		layout->addLayout(top);
+		layout->addWidget(name);
 		state = new QLabel(this);
+		state->setAlignment(Qt::AlignCenter);
 		state->setWordWrap(true);
 		layout->addWidget(state);
+		key = new QLabel(this);
+		key->setAlignment(Qt::AlignCenter);
+		key->setStyleSheet(QStringLiteral("color: #8C8C8C; font-size: 11px;"));
+		layout->addWidget(key);
 		layout->addStretch(1);
 		action = new QPushButton(this);
 		action->setCursor(Qt::PointingHandCursor);
 		action->hide();
-		layout->addWidget(action, 0, Qt::AlignLeft);
+		layout->addWidget(action);
 		connect(action, &QPushButton::clicked, this, [this]() {
 			if (actionClicked) {
 				actionClicked();
@@ -2065,13 +2120,15 @@ public:
 		});
 	}
 
-	void setLook(const QString &title, const QString &formatText, const QString &stateText, const char *stateColor,
+	/* nome; "formato · estado"; embaixo o fim da chave (ou um lembrete); um botão ("colar chave"). */
+	void setLook(const QString &title, const QString &stateText, const char *stateColor, const QString &keyText,
 		     const char *border, const QString &actionText, std::function<void()> onAction)
 	{
 		name->setText(title);
-		format->setText(formatText);
 		state->setText(stateText);
-		state->setStyleSheet(QStringLiteral("color: %1;").arg(QString::fromUtf8(stateColor)));
+		state->setStyleSheet(QStringLiteral("color: %1; font-size: 11px;").arg(QString::fromUtf8(stateColor)));
+		key->setText(keyText);
+		key->setVisible(!keyText.isEmpty());
 		QString style =
 			QStringLiteral(
 				"#plDestCard { background: #232323; border: 1px solid %1; border-radius: 10px; }")
@@ -2100,8 +2157,8 @@ private:
 	std::function<void(const QPoint &)> menu;
 	std::function<void()> actionClicked;
 	QLabel *name = nullptr;
-	QLabel *format = nullptr;
 	QLabel *state = nullptr;
+	QLabel *key = nullptr;
 	QPushButton *action = nullptr;
 };
 
@@ -2116,9 +2173,16 @@ public:
 		layout->setContentsMargins(0, 0, 0, 0);
 		layout->setSpacing(10);
 		grid = new QGridLayout();
-		grid->setSpacing(10);
+		grid->setSpacing(8);
+		for (int column = 0; column < 4; column++) {
+			grid->setColumnStretch(column, 1);
+		}
 		layout->addLayout(grid);
 		auto *other = new QPushButton(moduleText("Dest.Other"), this);
+		other->setFlat(true);
+		other->setCursor(Qt::PointingHandCursor);
+		other->setStyleSheet(QStringLiteral("QPushButton { border: none; color: #A8A8A8; padding: 0; }"
+						    "QPushButton:hover { color: #FFFFFF; }"));
 		connect(other, &QPushButton::clicked, this, [this]() { configure("custom"); });
 		layout->addWidget(other, 0, Qt::AlignLeft);
 		rebuild();
@@ -2160,7 +2224,7 @@ public:
 			auto *card = new DestinationCard(
 				this, [this, n]() { cardClicked(n); },
 				[this, n](const QPoint &where) { cardMenu(n, where); });
-			grid->addWidget(card, (int)n / 2, (int)n % 2);
+			grid->addWidget(card, (int)n / 4, (int)n % 4);
 			cards.push_back(card);
 		}
 		refresh();
@@ -2214,42 +2278,45 @@ private:
 			DestinationCard *card = cards[n];
 			if (slot.index < 0 || slot.index >= (int)dests.size()) {
 				/* Primeira vez: "configurar" (Facebook e Instagram: lembrar da chave persistente). */
-				bool persistent = slot.platform == "facebook" || slot.platform == "instagram";
-				QString hint = moduleText("Dest.Configure");
-				if (persistent) {
-					hint += QStringLiteral(" · ") + moduleText("Dest.Persistent");
+				bool vertical = platform.vertical && !platform.horizontal;
+				QString text = moduleText(vertical ? "Stream.Format.VerticalTag"
+								   : "Stream.Format.HorizontalTag");
+				QString hint;
+				if (slot.platform == "facebook" || slot.platform == "instagram") {
+					hint = moduleText("Dest.Persistent");
 				}
-				card->setLook(moduleText(platform.textKey),
-					      moduleText(platform.vertical && !platform.horizontal
-								 ? "Stream.Format.VerticalTag"
-								 : "Stream.Format.HorizontalTag"),
-					      hint, "#8C8C8C", "#2A2A2A", QString(), nullptr);
+				card->setLook(moduleText(platform.textKey), text, "#8C8C8C", hint, "#2A2A2A",
+					      moduleText("Dest.Configure"),
+					      [this, id = slot.platform]() { configure(id.c_str()); });
 				continue;
 			}
 			const pl_dest_info &info = dests[slot.index];
 			bool red = false;
 			QString live = stateOf(info, red);
-			QString text;
+			QString text = moduleText(info.vertical ? "Stream.Format.VerticalTag"
+								: "Stream.Format.HorizontalTag") +
+				       QStringLiteral(" · ");
 			const char *color = "#A8A8A8";
 			const char *border = "#3A3A3A";
 			QString actionText;
 			std::function<void()> onAction;
 			int index = slot.index;
 			if (!info.enabled) {
-				text = moduleText("Stream.State.Off");
+				text += moduleText("Stream.State.Off");
 				color = "#8C8C8C";
 				border = "#2A2A2A";
 			} else if (!pl_multistream_dest_in_format(&info)) {
-				text = moduleText(info.vertical ? "Format.OutVertical" : "Format.OutHorizontal");
+				text += moduleText(info.vertical ? "Format.OutVertical" : "Format.OutHorizontal");
 				color = "#8C8C8C";
 			} else if (!live.isEmpty()) {
-				text = live;
+				text += live;
+				border = "#FFFFFF";
 				if (red) {
 					color = SOMUN_RED;
 					border = SOMUN_RED;
 				}
 			} else if (needsTodayKey(info)) {
-				text = moduleText("Dest.TodayKey");
+				text += moduleText("Dest.TodayKey");
 				color = SOMUN_RED;
 				border = "#FFFFFF";
 				actionText = moduleText("Dest.PasteKey");
@@ -2258,22 +2325,16 @@ private:
 				};
 			} else {
 				bool problem = false;
-				text = moduleText("Dest.On") + QStringLiteral(" · ") + keyTag(info, problem);
+				QString tag = keyTag(info, problem);
+				text += problem ? tag : moduleText("Dest.On");
 				color = problem ? SOMUN_RED : "#F2F2F2";
 				border = "#FFFFFF";
-			}
-			QString end = keyEnd(info);
-			if (!end.isEmpty()) {
-				text += QStringLiteral(" · ") + end;
 			}
 			QString title = QString::fromUtf8(info.name);
 			if (title.isEmpty()) {
 				title = moduleText(platform.textKey);
 			}
-			card->setLook(title,
-				      moduleText(info.vertical ? "Stream.Format.VerticalTag"
-							       : "Stream.Format.HorizontalTag"),
-				      text, color, border, actionText, onAction);
+			card->setLook(title, text, color, keyEnd(info), border, actionText, onAction);
 		}
 	}
 
@@ -2461,50 +2522,69 @@ public:
 		setWindowTitle(moduleText("Destinations.Title"));
 		setAttribute(Qt::WA_DeleteOnClose);
 		setMinimumSize(600, 560);
-		resize(640, 760);
+		resize(660, 760);
 		dests = savedDestinations();
 
-		/* 29/11: qualidade, destinos e gravação numa janela só, com rolagem (tela pequena). */
+		/* Pedido 11 (18/12): três abas — Transmissão (a do domingo), Gravação e Avançado. */
 		auto *outer = new QVBoxLayout(this);
 		outer->setContentsMargins(0, 0, 0, 16);
-		scroll = new QScrollArea(this);
-		scroll->setWidgetResizable(true);
-		scroll->setFrameShape(QFrame::NoFrame);
-		auto *body = new QWidget(scroll);
-		scroll->setWidget(body);
-		outer->addWidget(scroll, 1);
-		auto *layout = new QVBoxLayout(body);
-		layout->setContentsMargins(16, 16, 16, 8);
-		layout->setSpacing(10);
+		tabs = new QTabWidget(this);
+		tabs->setDocumentMode(true);
+		outer->addWidget(tabs, 1);
 
-		/* No alto: a explicação e o botão Conferir (parte G4); embaixo deles, o resultado. */
-		auto *top = new QHBoxLayout();
-		auto *help = new QLabel(moduleText("Destinations.Help"), this);
-		help->setVisible(!help->text().isEmpty()); /* 10/12: sem frase de ajuda */
-		help->setWordWrap(true);
-		top->addWidget(help, 1);
-		auto *check = new QPushButton(moduleText("Check.Button"), this);
-		check->setObjectName("plCheckButton");
-		check->setToolTip(moduleText("Check.ButtonHelp"));
-		top->addWidget(check, 0, Qt::AlignTop);
-		layout->addLayout(top);
-
-		connect(check, &QPushButton::clicked, this, [this]() { pl_destinations_check(this); });
-
-		outSection = new OutSection(body, [this]() {
+		outSection = new OutSection(this, [this]() {
 			dirty = true;
 			outDirty = true;
 		});
-		layout->insertWidget(1, outSection);
 
-		auto *destTitle = new QLabel(moduleText("Out.DestTitle"), body);
-		destTitle->setStyleSheet(QStringLiteral("color: #8C8C8C; font-size: 11px; letter-spacing: 1px;"));
-		destTitle->setContentsMargins(0, 8, 0, 0);
-		layout->addWidget(destTitle);
-		list = new DestinationCards(body, dests, [this]() { dirty = true; });
-		layout->addWidget(list);
-		/* A gravação vem depois dos destinos (como no desenho). */
-		layout->addWidget(outSection->recordPart());
+		/* Aba Transmissão: o teste de internet, os destinos e a qualidade. */
+		QVBoxLayout *stream = page(moduleText("Tab.Stream"));
+		auto *net = new QFrame(this);
+		net->setObjectName("plNetBox");
+		net->setStyleSheet(QStringLiteral("#plNetBox { background: #232323; border-radius: 9px; }"));
+		auto *netRow = new QHBoxLayout(net);
+		netRow->setContentsMargins(12, 10, 12, 10);
+		auto *netText = new QVBoxLayout();
+		netText->setSpacing(2);
+		netWhen = new QLabel(net);
+		netWhen->setTextFormat(Qt::RichText);
+		netResult = new QLabel(net);
+		netResult->setWordWrap(true);
+		netText->addWidget(netWhen);
+		netText->addWidget(netResult);
+		netRow->addLayout(netText, 1);
+		netButton = new QPushButton(net);
+		netButton->setObjectName("plCheckButton");
+		netRow->addWidget(netButton, 0, Qt::AlignVCenter);
+		connect(netButton, &QPushButton::clicked, this, [this]() { pl_destinations_check(this); });
+		stream->addWidget(net);
+
+		stream->addSpacing(6);
+		stream->addWidget(sectionTitle(moduleText("Out.DestTitle")));
+		list = new DestinationCards(this, dests, [this]() { dirty = true; });
+		stream->addWidget(list);
+		stream->addSpacing(6);
+		stream->addWidget(outSection);
+		stream->addStretch(1);
+		refreshInternet();
+		auto *timer = new QTimer(this);
+		connect(timer, &QTimer::timeout, this, [this]() { refreshInternet(); });
+		timer->start(1000);
+
+		/* Aba Gravação. */
+		QVBoxLayout *record = page(moduleText("Tab.Record"));
+		record->addWidget(outSection->recordPart());
+		record->addStretch(1);
+
+		/* Aba Avançado: os números finos (já vêm certos). */
+		QVBoxLayout *advanced = page(moduleText("Tab.Advanced"));
+		auto *careful = new QLabel(moduleText("Tab.AdvancedNote"), this);
+		careful->setWordWrap(true);
+		careful->setStyleSheet(QStringLiteral("color: #8C8C8C;"));
+		careful->setVisible(!careful->text().isEmpty());
+		advanced->addWidget(careful);
+		advanced->addWidget(outSection->advancedPart());
+		advanced->addStretch(1);
 
 		auto *buttons = new QHBoxLayout();
 		buttons->setContentsMargins(16, 0, 16, 0);
@@ -2545,14 +2625,63 @@ public:
 
 	void showRecording()
 	{
-		QTimer::singleShot(0, this, [this]() { scroll->ensureWidgetVisible(outSection->recordPart(), 0, 40); });
+		QTimer::singleShot(0, this, [this]() { tabs->setCurrentIndex(1); });
 	}
 
 private:
+	/* Uma aba com rolagem (tela pequena); devolve onde pôr as coisas. */
+	QVBoxLayout *page(const QString &title)
+	{
+		auto *scroll = new QScrollArea(tabs);
+		scroll->setWidgetResizable(true);
+		scroll->setFrameShape(QFrame::NoFrame);
+		auto *body = new QWidget(scroll);
+		scroll->setWidget(body);
+		auto *layout = new QVBoxLayout(body);
+		layout->setContentsMargins(18, 18, 18, 8);
+		layout->setSpacing(8);
+		tabs->addTab(scroll, title);
+		return layout;
+	}
+
+	QLabel *sectionTitle(const QString &text)
+	{
+		auto *label = new QLabel(text, this);
+		label->setStyleSheet(QStringLiteral("color: #8C8C8C; font-size: 11px; letter-spacing: 1px;"));
+		return label;
+	}
+
+	/* O resultado do último teste ("testada hoje 15:10 · subida 18 Mb/s · aguenta..."). */
+	void refreshInternet()
+	{
+		QString when;
+		QString result;
+		bool bad = false;
+		internetSummary(when, result, bad);
+		QString top = QStringLiteral("<b>%1</b> <span style='color:#8C8C8C; font-size:11px'>%2</span>")
+				      .arg(moduleText("Net.Title"), when);
+		if (netWhen->text() != top) {
+			netWhen->setText(top);
+		}
+		if (netResult->text() != result) {
+			netResult->setText(result);
+		}
+		netResult->setVisible(!result.isEmpty());
+		netResult->setStyleSheet(
+			QStringLiteral("color: %1;").arg(bad ? QString(SOMUN_RED) : QStringLiteral("#C8C8C8")));
+		QString button = moduleText(result.isEmpty() ? "Check.Button" : "Net.Again");
+		if (netButton->text() != button) {
+			netButton->setText(button);
+		}
+	}
+
 	std::vector<pl_dest_info> dests;
 	DestinationCards *list = nullptr;
 	OutSection *outSection = nullptr;
-	QScrollArea *scroll = nullptr;
+	QTabWidget *tabs = nullptr;
+	QLabel *netWhen = nullptr;
+	QLabel *netResult = nullptr;
+	QPushButton *netButton = nullptr;
 	bool dirty = false;
 	bool outDirty = false;
 };
@@ -2722,6 +2851,7 @@ private:
 	void showResult(double mbps)
 	{
 		lastMbps = mbps;
+		saveInternetTest(mbps);
 		number->setText(bigNumber(mbps));
 		bar->hide();
 		stopButton->hide();
