@@ -123,7 +123,10 @@ ShowUninstDetails nevershow
 !define MUI_FINISHPAGE_TITLE "Pronto."
 !define MUI_FINISHPAGE_TEXT " "
 !ifdef TEM_LIVE
-	!define MUI_FINISHPAGE_RUN "${OBS_EXE}"
+	; Abre pela função: o live precisa começar dentro da pasta dele (bin\64bit), senão não acha os
+	; textos ("Failed to find locale/en-US.ini").
+	!define MUI_FINISHPAGE_RUN
+	!define MUI_FINISHPAGE_RUN_FUNCTION AbrirLive
 	!define MUI_FINISHPAGE_RUN_TEXT "Abrir o somun live"
 !else
 	!define MUI_FINISHPAGE_RUN "${PROJECTION_EXE}"
@@ -400,6 +403,14 @@ SectionEnd
 
 ; iPhone pelo cabo: precisa do serviço da Apple ("Apple Mobile Device Service"), que vem com o app
 ; "Dispositivos Apple" (ou com o iTunes do site da Apple).
+!ifdef TEM_LIVE
+Function AbrirLive
+	SetOutPath "$INSTDIR\OBS\bin\64bit"
+	Exec '"${OBS_EXE}"'
+	SetOutPath "$INSTDIR"
+FunctionEnd
+!endif
+
 Function .onInstSuccess
 	!ifdef TEM_LIVE
 		nsExec::Exec 'sc query "Apple Mobile Device Service"'

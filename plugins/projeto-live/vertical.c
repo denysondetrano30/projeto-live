@@ -1078,6 +1078,14 @@ obs_source_t *pl_vertical_get_transition(void)
 	return transition ? obs_source_get_ref(transition) : NULL;
 }
 
+static bool count_items_cb(obs_scene_t *scene, obs_sceneitem_t *item, void *param)
+{
+	UNUSED_PARAMETER(scene);
+	UNUSED_PARAMETER(item);
+	(*(int *)param)++;
+	return true;
+}
+
 static void follow_program(bool animate)
 {
 	if (!ready || !canvas) {
@@ -1092,6 +1100,17 @@ static void follow_program(bool animate)
 			showing = obs_transition_get_active_source(output);
 		}
 		bool empty = output && !showing;
+		/* No modo com prévia, o No ar é uma cópia da cena tirada na hora do corte. Se a cópia está
+		 * vazia (a primeira entrada foi para o ar antes de ter fontes), o horizontal não mostra
+		 * nada; o vertical, que acompanha a cena de verdade, também não pode mostrar. */
+		if (showing && obs_obj_is_private(showing)) {
+			obs_scene_t *copy = obs_scene_from_source(showing);
+			int count = 0;
+			if (copy) {
+				obs_scene_enum_items(copy, count_items_cb, &count);
+				empty = count == 0;
+			}
+		}
 		obs_source_release(showing);
 		obs_source_release(output);
 		if (empty) {
