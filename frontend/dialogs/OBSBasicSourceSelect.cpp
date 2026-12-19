@@ -372,7 +372,8 @@ void OBSBasicSourceSelect::somunBuild()
 		"QPushButton#somunTipo { background: #232323; border: 1px solid #2A2A2A; border-radius: 6px;"
 		" min-height: 40px; padding: 0 12px; text-align: left; font-size: 14px; }"
 		"QPushButton#somunTipo:hover { background: #2A2A2A; border-color: #3A3A3A; }"
-		"QPushButton#somunTipo:pressed { background: #3A3A3A; }"));
+		"QPushButton#somunTipo:pressed { background: #3A3A3A; }"
+		"QPushButton#somunTipo:disabled { background: #1C1C1C; border-color: #232323; color: #5A5A5A; }"));
 
 	/* sai a lista do OBS e o rodapé (fecha no X; a fonte nasce sempre visível) */
 	ui->selectTypeFrame->hide();
@@ -415,6 +416,12 @@ void OBSBasicSourceSelect::somunBuild()
 		b->setIconSize(QSize(18, 18));
 		b->setCursor(Qt::PointingHandCursor);
 		b->setAutoDefault(false);
+		if (id == "projeto_live_phone_source") {
+			/* somun (19/12, ela): no beta o celular entra só pelo "Celular sem app"; o app cam. fica para
+			 * uma atualização. O botão aparece apagado. */
+			b->setEnabled(false);
+			b->setToolTip(QString::fromUtf8("Em breve"));
+		}
 		connect(b, &QPushButton::clicked, this, [this, id]() {
 			if (id == "scene") {
 				/* Cena: os Recentes passam a mostrar as cenas (um clique põe a cena dentro) */
@@ -501,7 +508,8 @@ void OBSBasicSourceSelect::somunFilter(const QString &text)
 	for (auto &g : somunGroups) {
 		bool algum = false;
 		for (QWidget *b : g.second) {
-			bool ver = q.isEmpty() || static_cast<QPushButton *>(b)->text().contains(q, Qt::CaseInsensitive);
+			bool ver = q.isEmpty() ||
+				   static_cast<QPushButton *>(b)->text().contains(q, Qt::CaseInsensitive);
 			b->setVisible(ver);
 			algum = algum || ver;
 		}
