@@ -764,7 +764,17 @@ public:
 		ItemList items = sceneItems(src);
 		bool blank = items.empty();
 		obs_source_t *cam = firstPhone(items);
-		obs_source_t *web = cam ? nullptr : firstWebcam(items);
+		obs_source_t *web = nullptr;
+		if (cam) {
+			/* 20/12: o cam. com o celular pela página mostra o sinal da página */
+			web = pl_phone_web_ref(cam);
+			if (web) {
+				obs_source_release(cam);
+				cam = nullptr;
+			}
+		} else {
+			web = firstWebcam(items);
+		}
 		releaseItems(items);
 
 		Signal signal = Signal::Live;

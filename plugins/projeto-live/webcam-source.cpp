@@ -66,8 +66,9 @@ extern "C" {
 #define S_CODE "pair_code"
 #define S_LINK "pair_link"
 #define S_NEW_CODE "new_code"
-#define S_COR "somun_cor" /* 14/12: frio | quente (veja color-mode.cpp) */
-#define S_LUZ "somun_luz" /* escuro | claro */
+#define S_APP_PAIR "app_pair" /* 20/12: dentro do cam. (phone-source.c), o pareamento do app vai no mesmo QR */
+#define S_COR "somun_cor"     /* 14/12: frio | quente (veja color-mode.cpp) */
+#define S_LUZ "somun_luz"     /* escuro | claro */
 
 namespace {
 
@@ -528,6 +529,7 @@ struct WebCam {
 	int cor = 0, luz = 0; /* o que está no filtro de cor (só na linha do programa) */
 	std::mutex mutex;     /* code, session */
 	std::string code;
+	std::string appPair; /* "p=..&k=..&h=..&n=.." do app, quando a entrada é o cam. */
 	std::shared_ptr<Session> session;
 	std::thread worker;
 	std::atomic<bool> stopping{false};
@@ -536,11 +538,15 @@ struct WebCam {
 	std::atomic<int> rtcState{-1};
 	Status shown = Status::Waiting;
 	std::string shownCode;
-	bool screenValid = false;
+	std::atomic<bool> screenValid{false};
 	/* Quando chegou o último quadro do celular (0 = nenhum desde que a entrada abriu ou trocou de
 	 * código). Depois do primeiro quadro, se o celular cair, a última imagem fica parada (sem texto
 	 * na transmissão) e a mesa avisa "celular sumiu". */
 	std::atomic<uint64_t> lastFrame{0};
+	/* 20/12: conta cada celular que começou a mandar imagem (o cam. mostra o último que chegou). */
+	std::atomic<uint32_t> arrivals{0};
+	/* 20/12: o app está mandando imagem nesta entrada: o Firestore é lido com menos frequência. */
+	std::atomic<bool> quiet{false};
 };
 
 void sendToPhone(WebCam *cam, const std::string &message)
@@ -593,12 +599,18 @@ void showScreen(WebCam *cam, Status status, const std::string &code)
 	painter.setRenderHint(QPainter::TextAntialiasing);
 
 	std::string url = PAGE_URL + code;
-	uint8_t qr[qrcodegen_BUFFER_LEN_FOR_VERSION(10)];
-	uint8_t temp[qrcodegen_BUFFER_LEN_FOR_VERSION(10)];
+	{
+		std::lock_guard<std::mutex> lock(cam->mutex);
+		if (!cam->appPair.empty()) {
+			url += "&" + cam->appPair;
+		}
+	}
+	uint8_t qr[qrcodegen_BUFFER_LEN_FOR_VERSION(15)];
+	uint8_t temp[qrcodegen_BUFFER_LEN_FOR_VERSION(15)];
 	int left = 90;
 	int qrSide = 420;
 	int top = (SCREEN_H - qrSide) / 2;
-	if (qrcodegen_encodeText(url.c_str(), temp, qr, qrcodegen_Ecc_MEDIUM, qrcodegen_VERSION_MIN, 10,
+	if (qrcodegen_encodeText(url.c_str(), temp, qr, qrcodegen_Ecc_MEDIUM, qrcodegen_VERSION_MIN, 15,
 				 qrcodegen_Mask_AUTO, true)) {
 		int modules = qrcodegen_getSize(qr);
 		int border = 3;
@@ -749,6 +761,7 @@ void feedPacket(WebCam *cam, Session *session, const rtc::binary &message)
 					   cam->lastFrame = os_gettime_ns();
 					   if (!session->counted) {
 						   session->counted = true;
+						   cam->arrivals++;
 						   sendingPhones++;
 						   session->lastBitrateAsk = 0; /* avisa a banda nova já */
 					   }
@@ -1157,7 +1170,7 @@ void work(WebCam *cam)
 			showScreen(cam, status, code);
 		}
 
-		int seconds = status == Status::Connected ? 20 : (waitingAnswer ? 1 : 3);
+		int seconds = status == Status::Connected ? 20 : (waitingAnswer ? 1 : (cam->quiet ? 20 : 3));
 		std::mutex sleepMutex;
 		std::unique_lock<std::mutex> lock(sleepMutex);
 		int before = cam->rtcState;
@@ -1191,8 +1204,14 @@ void webcamUpdate(void *data, obs_data_t *settings)
 		pl_cor_apply(cam->source, cor, luz);
 	}
 	std::string code = obs_data_get_string(settings, S_CODE);
+	std::string appPair = obs_data_get_string(settings, S_APP_PAIR);
 	{
 		std::lock_guard<std::mutex> lock(cam->mutex);
+		if (appPair != cam->appPair) {
+			cam->appPair = appPair;
+			cam->screenValid = false; /* o QR muda */
+			cam->wake.notify_all();
+		}
 		if (code == cam->code) {
 			return;
 		}
@@ -1210,6 +1229,7 @@ void *webcamCreate(obs_data_t *settings, obs_source_t *source)
 	WebCam *cam = new WebCam();
 	cam->source = source;
 	cam->code = obs_data_get_string(settings, S_CODE);
+	cam->appPair = obs_data_get_string(settings, S_APP_PAIR);
 	cam->cor = (int)obs_data_get_int(settings, S_COR);
 	cam->luz = (int)obs_data_get_int(settings, S_LUZ);
 	obs_source_set_async_unbuffered(source, true);
@@ -1301,6 +1321,29 @@ extern "C" bool pl_webcam_get_status(obs_source_t *source, int *stalled_ms)
 		*stalled_ms = now > last ? (int)std::min<uint64_t>((now - last) / 1000000ULL, 1000000000ULL) : 0;
 	}
 	return true;
+}
+
+extern "C" uint32_t pl_webcam_arrivals(obs_source_t *source)
+{
+	WebCam *cam = source ? static_cast<WebCam *>(obs_obj_get_data(source)) : nullptr;
+	return cam ? cam->arrivals.load() : 0;
+}
+
+extern "C" void pl_webcam_set_quiet(obs_source_t *source, bool quiet)
+{
+	WebCam *cam = source ? static_cast<WebCam *>(obs_obj_get_data(source)) : nullptr;
+	if (cam && cam->quiet != quiet) {
+		cam->quiet = quiet;
+		cam->wake.notify_all();
+	}
+}
+
+extern "C" void pl_webcam_new_code(obs_source_t *source)
+{
+	obs_data_t *settings = obs_source_get_settings(source);
+	obs_data_set_string(settings, S_CODE, newCode().c_str());
+	obs_source_update(source, settings);
+	obs_data_release(settings);
 }
 
 extern "C" struct obs_source_info pl_webcam_source;

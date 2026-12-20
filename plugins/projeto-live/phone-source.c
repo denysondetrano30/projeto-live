@@ -46,6 +46,8 @@
 #include "phone-source.h"
 #include "qrcodegen.h"
 #include "usb-relay.h"
+#include "webcam-source.h"
+#include "color-mode.h"
 
 #define PHONE_SOURCE_ID PL_PHONE_SOURCE_ID
 #define PL_COMMAND_KEYS 4
@@ -58,6 +60,11 @@
 #define S_NEW_KEY "new_qr_code"
 #define S_CONNECTION "connection"
 #define S_USB_HELP "usb_help"
+/* 20/12: o "Celular sem app" de dentro (o mesmo QR serve à câmera comum do celular e ao app) */
+#define S_WEB_CODE "pair_code"
+#define S_WEB_APP_PAIR "app_pair"
+#define S_COR "somun_cor"
+#define S_LUZ "somun_luz"
 #define S_DELAY "sync_delay_ms"
 #define S_DELAY_AUTO "sync_delay_auto"
 #define S_LATENCY "sync_latency"
@@ -96,6 +103,13 @@ struct phone_source {
 	obs_hotkey_id private_talk_hotkey;
 	volatile bool on_air;
 	volatile bool preview; /* somun cam (14/12): está na Prévia (phone-preview.cpp) */
+
+	/* 20/12: a câmera pelo navegador, dentro desta entrada. Fica na tela quem chegou por último. */
+	obs_source_t *web;
+	char web_pair[PAYLOAD_MAX];
+	uint32_t web_arrivals;
+	bool app_was_receiving;
+	volatile bool use_web;
 
 	/* Avisos do diretor (só na thread da interface). */
 	uint32_t last_sent;
@@ -236,7 +250,20 @@ static void rebuild_qr(struct phone_source *ps)
 	char payload[PAYLOAD_MAX];
 	snprintf(payload, sizeof(payload), "projetolive://pair?v=1&p=%d&k=%s&h=%s&n=%s", ps->port, ps->key,
 		 hosts.array ? hosts.array : "", name);
+
+	/* 20/12: o QR na tela é o link da página da câmera, com o pareamento do app no fim. A câmera comum
+	 * do celular abre a página; o app lê o mesmo link. */
+	char pair[PAYLOAD_MAX];
+	snprintf(pair, sizeof(pair), "v=1&p=%d&k=%s&h=%s&n=%s", ps->port, ps->key, hosts.array ? hosts.array : "",
+		 name);
 	dstr_free(&hosts);
+	if (ps->web && strcmp(pair, ps->web_pair) != 0) {
+		snprintf(ps->web_pair, sizeof(ps->web_pair), "%s", pair);
+		obs_data_t *web_settings = obs_source_get_settings(ps->web);
+		obs_data_set_string(web_settings, S_WEB_APP_PAIR, pair);
+		obs_source_update(ps->web, web_settings);
+		obs_data_release(web_settings);
+	}
 
 	pthread_mutex_lock(&ps->qr_mutex);
 	bool changed = strcmp(payload, ps->qr_payload) != 0;
@@ -429,6 +456,18 @@ size_t pl_phone_command_count(void)
 const char *pl_phone_command_text(size_t index)
 {
 	return index < COMMAND_COUNT ? obs_module_text(command_keys[index]) : "";
+}
+
+obs_source_t *pl_phone_web_ref(obs_source_t *source)
+{
+	if (!pl_phone_is_source(source)) {
+		return NULL;
+	}
+	struct phone_source *ps = obs_obj_get_data(source);
+	if (!ps || !ps->web || !os_atomic_load_bool(&ps->use_web)) {
+		return NULL;
+	}
+	return obs_source_get_ref(ps->web);
 }
 
 bool pl_phone_is_source(obs_source_t *source)
@@ -742,6 +781,28 @@ static void phone_update(void *data, obs_data_t *settings)
 	bfree(ps->manual_address);
 	ps->manual_address = bstrdup(new_manual);
 
+	if (ps->web) {
+		obs_data_t *web_settings = obs_source_get_settings(ps->web);
+		const char *code = obs_data_get_string(settings, S_WEB_CODE);
+		bool changed = false;
+		if (*code && strcmp(code, obs_data_get_string(web_settings, S_WEB_CODE)) != 0) {
+			obs_data_set_string(web_settings, S_WEB_CODE, code);
+			changed = true;
+		}
+		const char *keys[] = {S_COR, S_LUZ};
+		for (size_t i = 0; i < 2; i++) {
+			long long v = obs_data_get_int(settings, keys[i]);
+			if (v != obs_data_get_int(web_settings, keys[i])) {
+				obs_data_set_int(web_settings, keys[i], v);
+				changed = true;
+			}
+		}
+		if (changed) {
+			obs_source_update(ps->web, web_settings);
+		}
+		obs_data_release(web_settings);
+	}
+
 	rebuild_qr(ps);
 
 	/* Endereço digitado: quem conecta é o refresh, quando a digitação parar. */
@@ -757,6 +818,16 @@ static void phone_update(void *data, obs_data_t *settings)
 		apply_url(ps, url);
 	}
 	pl_usb_relay_destroy(old_relay);
+}
+
+/* O nome da entrada vai para o celular da página também. */
+static void phone_renamed(void *data, calldata_t *cd)
+{
+	struct phone_source *ps = data;
+	UNUSED_PARAMETER(cd);
+	if (ps->web) {
+		obs_source_set_name(ps->web, obs_source_get_name(ps->source));
+	}
 }
 
 static void *phone_create(obs_data_t *settings, obs_source_t *source)
@@ -776,6 +847,23 @@ static void *phone_create(obs_data_t *settings, obs_source_t *source)
 		obs_source_add_active_child(source, ps->media);
 	} else {
 		blog(LOG_WARNING, "[projeto-live] Não consegui criar o receptor da imagem");
+	}
+
+	/* 20/12: a câmera pelo navegador, por dentro. O código dela fica guardado nesta entrada. */
+	obs_data_t *web_settings = obs_data_create();
+	obs_data_set_string(web_settings, S_WEB_CODE, obs_data_get_string(settings, S_WEB_CODE));
+	obs_data_set_int(web_settings, S_COR, obs_data_get_int(settings, S_COR));
+	obs_data_set_int(web_settings, S_LUZ, obs_data_get_int(settings, S_LUZ));
+	ps->web = obs_source_create_private(PL_WEBCAM_SOURCE_ID, obs_source_get_name(source), web_settings);
+	obs_data_release(web_settings);
+	if (ps->web) {
+		obs_data_t *created = obs_source_get_settings(ps->web);
+		obs_data_set_string(settings, S_WEB_CODE, obs_data_get_string(created, S_WEB_CODE));
+		obs_data_release(created);
+		pl_cor_apply(ps->web, (int)obs_data_get_int(settings, S_COR), (int)obs_data_get_int(settings, S_LUZ));
+		obs_source_add_active_child(source, ps->web);
+		ps->web_arrivals = pl_webcam_arrivals(ps->web);
+		signal_handler_connect(obs_source_get_signal_handler(source), "rename", phone_renamed, ps);
 	}
 
 	for (size_t i = 0; i < COMMAND_COUNT; i++) {
@@ -804,6 +892,12 @@ static void phone_destroy(void *data)
 
 	if (ps->media) {
 		obs_source_remove_active_child(ps->source, ps->media);
+	}
+	if (ps->web) {
+		signal_handler_disconnect(obs_source_get_signal_handler(ps->source), "rename", phone_renamed, ps);
+		obs_source_remove_active_child(ps->source, ps->web);
+		obs_source_release(ps->web);
+		ps->web = NULL;
 	}
 	pl_phone_video_destroy(ps->video);
 	pl_usb_relay_destroy(ps->usb);
@@ -874,6 +968,12 @@ static bool new_key_clicked(obs_properties_t *props, obs_property_t *property, v
 	make_key(key);
 	obs_data_t *settings = obs_source_get_settings(ps->source);
 	obs_data_set_string(settings, S_KEY, key);
+	if (ps->web) {
+		pl_webcam_new_code(ps->web);
+		obs_data_t *web_settings = obs_source_get_settings(ps->web);
+		obs_data_set_string(settings, S_WEB_CODE, obs_data_get_string(web_settings, S_WEB_CODE));
+		obs_data_release(web_settings);
+	}
 	obs_source_update(ps->source, settings);
 	obs_data_release(settings);
 	blog(LOG_INFO, "[projeto-live] '%s' ganhou um QR code novo; o celular precisa parear de novo",
@@ -928,6 +1028,11 @@ static obs_properties_t *phone_properties(void *data)
 		obs_properties_add_text(props, S_LATENCY, text, OBS_TEXT_INFO);
 	}
 
+	/* 20/12: a cor da câmera pela página (o app tem os controles dele). A janela do somun desenha
+	 * estes dois como faders com palavras. */
+	obs_properties_add_int_slider(props, S_COR, obs_module_text("WebCam.Cor"), -100, 100, 1);
+	obs_properties_add_int_slider(props, S_LUZ, obs_module_text("WebCam.Luz"), -PL_COR_LUZ_MAX, PL_COR_LUZ_MAX, 1);
+
 	return props;
 }
 
@@ -957,9 +1062,49 @@ static void phone_deactivate(void *data)
 	blog(LOG_INFO, "[projeto-live] '%s' saiu do ar", obs_source_get_name(ps->source));
 }
 
+static bool is_receiving(struct phone_source *ps);
+
+/* 20/12: quem fica na tela, o app ou a página: o último que começou a mandar imagem. */
+static bool web_has_image(struct phone_source *ps)
+{
+	int stalled = -1;
+	return ps->web && pl_webcam_get_status(ps->web, &stalled) && stalled >= 0;
+}
+
+static void choose_camera(struct phone_source *ps)
+{
+	if (!ps->web) {
+		return;
+	}
+	bool app = is_receiving(ps);
+	uint32_t arrivals = pl_webcam_arrivals(ps->web);
+	bool use_web = os_atomic_load_bool(&ps->use_web);
+	if (app && !ps->app_was_receiving) {
+		use_web = false;
+	}
+	if (arrivals != ps->web_arrivals) {
+		ps->web_arrivals = arrivals;
+		use_web = true;
+	}
+	if (!app && web_has_image(ps)) {
+		use_web = true;
+	}
+	if (!web_has_image(ps)) {
+		use_web = false;
+	}
+	ps->app_was_receiving = app;
+	if (use_web != os_atomic_load_bool(&ps->use_web)) {
+		os_atomic_set_bool(&ps->use_web, use_web);
+		blog(LOG_INFO, "[somun live] '%s': na tela, %s", obs_source_get_name(ps->source),
+		     use_web ? "o celular pela página" : "o app");
+	}
+	pl_webcam_set_quiet(ps->web, app && !use_web);
+}
+
 static void phone_tick(void *data, float seconds)
 {
 	struct phone_source *ps = data;
+	choose_camera(ps);
 
 	ps->refresh_timer += seconds;
 	if (ps->refresh_timer < REFRESH_INTERVAL_SEC) {
@@ -984,12 +1129,18 @@ static bool is_receiving(struct phone_source *ps)
 static uint32_t phone_width(void *data)
 {
 	struct phone_source *ps = data;
+	if (os_atomic_load_bool(&ps->use_web) && obs_source_get_width(ps->web) > 0) {
+		return obs_source_get_width(ps->web);
+	}
 	return is_receiving(ps) ? obs_source_get_width(ps->media) : CANVAS_W;
 }
 
 static uint32_t phone_height(void *data)
 {
 	struct phone_source *ps = data;
+	if (os_atomic_load_bool(&ps->use_web) && obs_source_get_height(ps->web) > 0) {
+		return obs_source_get_height(ps->web);
+	}
 	return is_receiving(ps) ? obs_source_get_height(ps->media) : CANVAS_H;
 }
 
@@ -1052,8 +1203,18 @@ static void phone_render(void *data, gs_effect_t *effect)
 	struct phone_source *ps = data;
 	UNUSED_PARAMETER(effect);
 
-	if (is_receiving(ps)) {
+	if (os_atomic_load_bool(&ps->use_web) && obs_source_get_width(ps->web) > 0) {
+		obs_source_video_render(ps->web);
+	} else if (is_receiving(ps)) {
 		obs_source_video_render(ps->media);
+	} else if (ps->web && !has_manual_address(ps) && !ps->usb_mode && obs_source_get_width(ps->web) > 0) {
+		/* Esperando: a tela da página (QR com o link e o que está acontecendo), no tamanho da entrada. */
+		uint32_t w = obs_source_get_width(ps->web);
+		uint32_t h = obs_source_get_height(ps->web);
+		gs_matrix_push();
+		gs_matrix_scale3f((float)CANVAS_W / (float)w, (float)CANVAS_H / (float)h, 1.0f);
+		obs_source_video_render(ps->web);
+		gs_matrix_pop();
 	} else {
 		draw_waiting_screen(ps);
 	}
@@ -1064,6 +1225,9 @@ static void phone_enum_sources(void *data, obs_source_enum_proc_t enum_callback,
 	struct phone_source *ps = data;
 	if (ps->media) {
 		enum_callback(ps->source, ps->media, param);
+	}
+	if (ps->web) {
+		enum_callback(ps->source, ps->web, param);
 	}
 }
 

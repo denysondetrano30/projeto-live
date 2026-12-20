@@ -64,6 +64,10 @@ struct pl_phone_status {
 
 bool pl_phone_is_source(obs_source_t *source);
 
+/* 20/12: se a imagem desta entrada vem agora pela página (câmera comum do celular), devolve essa fonte
+ * de dentro, com referência; nulo se é o app (ou ninguém). */
+obs_source_t *pl_phone_web_ref(obs_source_t *source);
+
 bool pl_phone_get_status(obs_source_t *source, struct pl_phone_status *status);
 
 /* somun cam (14/12): a fonte está na Prévia → o app mostra a borda verde (veja phone-preview.cpp). */

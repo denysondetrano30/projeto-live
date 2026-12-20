@@ -18,18 +18,18 @@ extern "C" {
 /* Registra o filtro de cor (precisa ser no carregamento do módulo) e limpa os projetos antigos. */
 void pl_color_mode_load(void);
 
+/* Até onde vai o "escuro/claro" (100 = um ponto de luz). */
+#define PL_COR_LUZ_MAX 200
+
+/* Põe a cor na fonte (frio/quente -100..100, escuro/claro); zero e zero tira o filtro. */
+void pl_cor_apply(obs_source_t *source, int cor, int luz);
+
 #ifdef __cplusplus
 }
 
 #include <functional>
 
 class QWidget;
-
-/* Até onde vai o "escuro/claro" (100 = um ponto de luz). */
-#define PL_COR_LUZ_MAX 200
-
-/* Põe a cor na fonte (frio/quente -100..100, escuro/claro); zero e zero tira o filtro. */
-void pl_cor_apply(obs_source_t *source, int cor, int luz);
 
 /* O fader com palavras (frio | quente, ou escuro | claro com light), valor do lado, dois cliques zeram. */
 QWidget *pl_cor_fader_create(QWidget *parent, bool light, int value, std::function<void(int)> changed);

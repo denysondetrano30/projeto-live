@@ -87,7 +87,8 @@ const std::map<std::string, std::vector<std::string>> &mainKeys()
 {
 	static const std::map<std::string, std::vector<std::string>> keys = {
 		{"projeto_live_phone_source",
-		 {"connection", "this_computer", "sync_delay_auto", "sync_delay", "sync_latency"}},
+		 {"connection", "this_computer", "sync_delay_auto", "sync_delay", "sync_latency", "somun_cor",
+		  "somun_luz"}},
 		{"dshow_input", {"video_device_id", "res_type", "resolution"}},
 		{"ffmpeg_source", {"local_file", "looping", "restart_on_activate"}},
 		{"image_source", {"file"}},
