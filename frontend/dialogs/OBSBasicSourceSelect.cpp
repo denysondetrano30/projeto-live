@@ -312,7 +312,7 @@ const std::vector<SomunGrupo> &somunGrupos()
 {
 	static const std::vector<SomunGrupo> g = {
 		{"Câmeras",
-		 {{"projeto_live_phone_source", "cam."},
+		 {{"projeto_live_phone_source", "Somun Cam"},
 		  {"dshow_input", "Câmera / captura"},
 		  {"av_capture_input", "Câmera / captura"},
 		  {"v4l2_input", "Câmera / captura"}}},
@@ -328,9 +328,9 @@ const std::vector<SomunGrupo> &somunGrupos()
 		  {"slideshow", "Slides"},
 		  {"vlc_source", "Lista de vídeos"}}},
 		{"tela.",
-		 {{"projeto_live_mirror", "tela"},
-		  {"projeto_live_mirror_vertical", "tela vertical"},
-		  {"projeto_live_caption", "Legenda"}}},
+		 {{"projeto_live_mirror", "Somun Tela"},
+		  {"projeto_live_mirror_vertical", "Somun Tela vertical"},
+		  {"projeto_live_caption", "Somun Legenda"}}},
 		{"Gráficos",
 		 {{"text_gdiplus", "Texto"},
 		  {"text_ft2_source", "Texto"},
