@@ -203,21 +203,7 @@ QLabel *hintLabel(const QString &text, QWidget *parent)
 /* Um pedaço da escolha (1080p | 720p): o marcado fica branco com letra preta. */
 QPushButton *segment(const QString &text, int index, int count, QWidget *parent)
 {
-	auto *b = new QPushButton(text, parent);
-	b->setCheckable(true);
-	b->setMinimumHeight(46);
-	QString corners = index == 0 ? QStringLiteral("border-top-left-radius:8px;border-bottom-left-radius:8px;")
-			  : index == count - 1
-				  ? QStringLiteral("border-top-right-radius:8px;border-bottom-right-radius:8px;")
-				  : QString();
-	b->setStyleSheet(
-		QStringLiteral(
-			"QPushButton{background:#232323;color:#F2F2F2;border:1px solid #3A3A3A;border-radius:0;%1padding:4px 6px;}"
-			"QPushButton:checked{background:#FFFFFF;color:#141414;}"
-			"QPushButton:disabled{color:#8C8C8C;}"
-			"QPushButton:checked:disabled{background:#A8A8A8;color:#141414;}")
-			.arg(corners));
-	return b;
+	return somun_segment(parent, text, index, count, 46);
 }
 
 bool somethingOnAir()
@@ -813,26 +799,13 @@ private:
 		line->setFixedHeight(1);
 		line->setStyleSheet(QStringLiteral("background: #2A2A2A;"));
 		layout->addWidget(line);
-		auto *toggle = new QToolButton(page);
-		toggle->setText(msg("Settings.MoreOptions"));
-		toggle->setCheckable(true);
-		toggle->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-		toggle->setArrowType(Qt::RightArrow);
-		toggle->setCursor(Qt::PointingHandCursor);
-		toggle->setStyleSheet(
-			QStringLiteral("QToolButton { border: none; color: #A8A8A8; font-weight: 600; padding: 4px 0; }"
-				       "QToolButton:hover { color: #FFFFFF; }"));
-		layout->addWidget(toggle);
 		auto *box = new QWidget(page);
 		auto *inner = new QVBoxLayout(box);
 		inner->setContentsMargins(0, 4, 0, 0);
 		inner->setSpacing(10);
-		box->setVisible(false);
+		/* Live 12: a mesma gaveta "▸ Mais opções" de todas as janelas */
+		layout->addWidget(somun_more(page, box));
 		layout->addWidget(box);
-		connect(toggle, &QToolButton::toggled, box, [toggle, box](bool open) {
-			toggle->setArrowType(open ? Qt::DownArrow : Qt::RightArrow);
-			box->setVisible(open);
-		});
 		return inner;
 	}
 
@@ -1430,16 +1403,9 @@ private:
 
 		/* Live 12 (ela, 21/12): Perfil e Coleção = lista + "⋯" (as 6 ações num menu); uma largura só. */
 		auto mais = [&](QHBoxLayout *row, std::vector<std::pair<const char *, std::function<void()>>> itens) {
-			auto *dots = new QToolButton(page);
-			dots->setText(QString::fromUtf8("⋯"));
+			auto *dots = somun_icon_button(page, QStringLiteral("more"), QString());
 			dots->setPopupMode(QToolButton::InstantPopup);
-			dots->setCursor(Qt::PointingHandCursor);
 			dots->setFixedSize(30, 30);
-			dots->setStyleSheet(QStringLiteral(
-				"QToolButton { background: #232323; border: 1px solid #3A3A3A; border-radius: 6px;"
-				" color: #C8C8C8; font-size: 15px; }"
-				"QToolButton:hover { background: #2C2C2C; }"
-				"QToolButton::menu-indicator { image: none; width: 0; }"));
 			auto *menu = new QMenu(dots);
 			for (auto &item : itens) {
 				auto fn = item.second;
@@ -1735,7 +1701,7 @@ private:
 		QPushButton *magnet[4];
 		for (int i = 0; i < 4; i++) {
 			magnet[i] = segment(msg(magnetTexts[i]), i, 4, page);
-			magnet[i]->setMinimumHeight(34);
+			magnet[i]->setFixedHeight(34);
 			magnetRow->addWidget(magnet[i], 1);
 			if (i < 3) {
 				startPlaces[i] = user && config_get_bool(user, "BasicWindow", magnetKeys[i]);
@@ -1795,7 +1761,7 @@ private:
 		QPushButton *dist[3];
 		for (int i = 0; i < 3; i++) {
 			dist[i] = segment(QStringLiteral("%1 px").arg(distValues[i]), i, 3, page);
-			dist[i]->setMinimumHeight(34);
+			dist[i]->setFixedHeight(34);
 			dist[i]->setFixedWidth(72);
 			distRow->addWidget(dist[i]);
 		}

@@ -11,6 +11,8 @@
 
 #pragma once
 
+#include "somun-style.h"
+
 #include <QCheckBox>
 #include <QHBoxLayout>
 #include <QIcon>
@@ -40,26 +42,20 @@ public:
 		label->setAttribute(Qt::WA_TransparentForMouseEvents);
 		layout->addWidget(label, 1);
 
-		eye = new QCheckBox(this);
-		eye->setProperty("class", "checkbox-icon indicator-visibility");
-		eye->setChecked(visible);
-		eye->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Preferred);
+		/* Live 12: olho e cadeado no traço fino comum (somun_icon) */
+		eye = makeToggle("eye", visible);
 		layout->addWidget(eye);
-
-		lock = new QCheckBox(this);
-		lock->setProperty("class", "checkbox-icon indicator-lock");
-		lock->setChecked(locked);
-		lock->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Preferred);
+		lock = makeToggle("lock", locked);
 		layout->addWidget(lock);
 
 		setMuted(!visible);
-		connect(eye, &QCheckBox::toggled, this, [this](bool on) {
+		connect(eye, &QToolButton::toggled, this, [this](bool on) {
 			setMuted(!on);
 			if (visibleChanged) {
 				visibleChanged(on);
 			}
 		});
-		connect(lock, &QCheckBox::toggled, this, [this](bool on) {
+		connect(lock, &QToolButton::toggled, this, [this](bool on) {
 			if (lockChanged) {
 				lockChanged(on);
 			}
@@ -67,23 +63,40 @@ public:
 	}
 
 private:
+	QToolButton *makeToggle(const char *icon, bool checked)
+	{
+		auto *button = new QToolButton(this);
+		button->setCheckable(true);
+		button->setChecked(checked);
+		button->setIcon(somun_icon(QString::fromLatin1(icon)));
+		button->setIconSize(QSize(18, 18));
+		button->setFixedSize(22, 22);
+		button->setCursor(Qt::PointingHandCursor);
+		button->setStyleSheet(
+			QStringLiteral("QToolButton { margin: 0; padding: 0; border: none; background: transparent; }"
+				       "QToolButton:hover { background: #2A2A2A; border-radius: 5px; }"));
+		return button;
+	}
+
 	/* Fonte escondida: nome apagado, como no OBS. */
 	void setMuted(bool muted) { label->setEnabled(!muted); }
 
 	std::function<void(bool)> visibleChanged;
 	std::function<void(bool)> lockChanged;
 	QLabel *label = nullptr;
-	QCheckBox *eye = nullptr;
-	QCheckBox *lock = nullptr;
+	QToolButton *eye = nullptr;
+	QToolButton *lock = nullptr;
 };
 
 /* Botão só de ícone, como os da barra do painel Fontes do OBS ("icon-plus", "icon-gear"...). */
+/* Botão só de ícone (+, engrenagem...). Live 12: o desenho de traço fino comum (somun_icon_button);
+ * themeClass/resource ficam só para quem chama não precisar mudar. */
 inline QToolButton *plIconButton(QWidget *parent, const char *themeClass, const char *resource, const QString &tip)
 {
-	auto *button = new QToolButton(parent);
-	button->setProperty("class", themeClass);
-	button->setIcon(QIcon(QString::fromUtf8(resource)));
-	button->setToolTip(tip);
-	button->setAutoRaise(true);
-	return button;
+	(void)resource;
+	QString name = QString::fromUtf8(themeClass);
+	if (name.startsWith(QLatin1String("icon-"))) {
+		name = name.mid(5);
+	}
+	return somun_icon_button(parent, name, tip);
 }

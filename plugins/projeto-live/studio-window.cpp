@@ -558,9 +558,10 @@ public:
 
 		/* Duas páginas: as fontes da entrada (horizontal) e as fontes verticais. */
 		auto *tabs = new QHBoxLayout();
-		tabs->setSpacing(4);
-		horizontalTab = new QPushButton(msg("Studio.Horizontal"), this);
-		verticalTab = new QPushButton(msg("Studio.Vertical"), this);
+		tabs->setSpacing(0);
+		/* Live 12: Horizontal | Vertical no segmentado padrão */
+		horizontalTab = somun_segment(this, msg("Studio.Horizontal"), 0, 2, 30);
+		verticalTab = somun_segment(this, msg("Studio.Vertical"), 1, 2, 30);
 		for (QPushButton *tab : {horizontalTab, verticalTab}) {
 			tab->setCheckable(true);
 			tab->setAutoExclusive(true);
@@ -1194,7 +1195,9 @@ public:
 			}
 		});
 		top->addWidget(updateButton);
-		moreButton = new QPushButton(QString::fromUtf8("⋯"), this);
+		moreButton = new QPushButton(this);
+		moreButton->setIcon(somun_icon(QStringLiteral("more"))); /* live 12: o ⋯ no traço comum */
+		moreButton->setIconSize(QSize(22, 22));
 		moreButton->setProperty("somunTour", "mais");
 		moreButton->setMinimumSize(40, 32);
 		moreButton->setFocusPolicy(Qt::NoFocus);

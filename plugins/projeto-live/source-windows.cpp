@@ -313,24 +313,8 @@ private:
 				moreColumn->setSpacing(12);
 				addAll(props, moreColumn, settings, SHOW_REST);
 				if (shownCount > before) {
-					auto *toggle = new QPushButton();
-					toggle->setFlat(true);
-					toggle->setCursor(Qt::PointingHandCursor);
-					toggle->setStyleSheet(QStringLiteral(
-						"QPushButton { border: none; background: transparent; color: #A8A8A8;"
-						" text-align: left; padding: 6px 0; font-weight: 600; }"
-						"QPushButton:hover { color: #FFFFFF; }"));
-					auto paint = [toggle, more](bool open) {
-						toggle->setText(msg("SourceWin.MoreOptions") +
-								(open ? QStringLiteral("  \u25BE")
-								      : QStringLiteral("  \u25B8")));
-						more->setVisible(open);
-					};
-					paint(moreOpen);
-					connect(toggle, &QPushButton::clicked, this, [this, paint]() {
-						moreOpen = !moreOpen;
-						paint(moreOpen);
-					});
+					/* Live 12: a mesma gaveta de todas as janelas */
+					auto *toggle = somun_more(nullptr, more, &moreOpen);
 					if (before > 0) {
 						auto *line = new QFrame();
 						line->setFixedHeight(1);

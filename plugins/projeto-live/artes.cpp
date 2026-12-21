@@ -2131,11 +2131,7 @@ public:
 		list->setDragDropMode(QAbstractItemView::InternalMove);
 		list->setDefaultDropAction(Qt::MoveAction);
 		list->setContextMenuPolicy(Qt::CustomContextMenu);
-		list->setStyleSheet(QString("QListWidget { background: %1; border: 1px solid %2; border-radius: 8px; }"
-					    "QListWidget::item:selected { background: %3; }")
-					    .arg(QString(SOMUN_PANEL))
-					    .arg(QString(SOMUN_LINE))
-					    .arg(QString(SOMUN_PANEL2)));
+		list->setStyleSheet(somun_list_style()); /* live 12: no estilo das outras listas */
 		side->addWidget(list, 1);
 		empty = new QLabel(msg("Artes.Empty"), this);
 		empty->setWordWrap(true);
@@ -2242,7 +2238,7 @@ public:
 				}
 			});
 			line->addWidget(pin);
-			row->setSizeHint(QSize(0, 34));
+			row->setSizeHint(QSize(0, 40));
 			list->setItemWidget(row, widget);
 		}
 		empty->setVisible(pieces.empty());
@@ -2357,7 +2353,8 @@ private:
 			lineEdits[i] = new QLineEdit(textPanel);
 			lineEdits[i]->setPlaceholderText(msg(i == 0 ? "Artes.TextLine1" : "Artes.TextLine2"));
 			line->addWidget(lineEdits[i], 1);
-			boldChecks[i] = new QCheckBox(msg("Artes.Bold"), textPanel);
+			/* live 12: "negrito" vira o botão B */
+			boldChecks[i] = somun_toggle_icon(textPanel, QStringLiteral("B"), msg("Artes.Bold"));
 			boldChecks[i]->setFocusPolicy(Qt::NoFocus);
 			line->addWidget(boldChecks[i]);
 			layout->addLayout(line);
@@ -2367,7 +2364,7 @@ private:
 				textTimer.start();
 			};
 			connect(lineEdits[i], &QLineEdit::textChanged, this, [this]() { textTimer.start(); });
-			connect(boldChecks[i], &QCheckBox::toggled, this, [this]() { textTimer.start(); });
+			connect(boldChecks[i], &QAbstractButton::toggled, this, [this]() { textTimer.start(); });
 		}
 		auto *colors = new QHBoxLayout();
 		auto *colorLabel = new QLabel(msg("Artes.TextColor"), textPanel);
@@ -2534,7 +2531,7 @@ private:
 
 	QWidget *textPanel = nullptr;
 	QLineEdit *lineEdits[2] = {};
-	QCheckBox *boldChecks[2] = {};
+	QAbstractButton *boldChecks[2] = {};
 	Fader *lineFaders[2] = {};
 	ColorButton *textColorButton = nullptr;
 	ColorButton *barColorButton = nullptr;

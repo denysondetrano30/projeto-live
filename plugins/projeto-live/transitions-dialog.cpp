@@ -27,6 +27,8 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QFont>
+#include <QGridLayout>
+#include <QMouseEvent>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QListWidget>
@@ -43,6 +45,7 @@
 #include <QVBoxLayout>
 #include <QWidgetAction>
 
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -115,48 +118,87 @@ void callObs(const char *slot, const QString &value)
 	}
 }
 
+/* Live 12 (ela, 21/12): cada transição é um cartão; dois cliques abrem as opções. */
+class TransitionCard : public QPushButton {
+public:
+	using QPushButton::QPushButton;
+	std::function<void()> onDoubleClick;
+
+protected:
+	void mouseDoubleClickEvent(QMouseEvent *event) override
+	{
+		if (onDoubleClick) {
+			onDoubleClick();
+		}
+		QPushButton::mouseDoubleClickEvent(event);
+	}
+};
+
+QString cardStyle()
+{
+	return QStringLiteral(
+		"QPushButton { margin: 0; min-height: 0; background: #232323; color: #F2F2F2; border: 1px solid #3A3A3A;"
+		" border-radius: 10px; padding: 6px 8px; }"
+		"QPushButton:hover { border-color: #8C8C8C; }"
+		"QPushButton:checked { border-color: #FFFFFF; }"
+		"QPushButton#somunCardAdd { color: #8C8C8C; }"
+		"QPushButton#somunCardAdd:hover { color: #F2F2F2; }");
+}
+
+const int PRESET_MS[3] = {300, 500, 1000};
+
 class TransitionsDialog : public QDialog {
 public:
 	explicit TransitionsDialog(QWidget *parent) : QDialog(parent)
 	{
 		setWindowTitle(text("Transitions.Title"));
 		setAttribute(Qt::WA_DeleteOnClose);
-		setMinimumWidth(320);
+		setObjectName(QStringLiteral("somunWindow"));
+		setStyleSheet(somun_window_style());
+		setMinimumWidth(340);
 
 		auto *layout = new QVBoxLayout(this);
+		layout->setContentsMargins(16, 16, 16, 12);
+		layout->setSpacing(8);
 
-		auto *head = new QHBoxLayout();
-		auto *title = new QLabel(text("Transitions.List"), this);
-		QFont bold = title->font();
-		bold.setBold(true);
-		title->setFont(bold);
-		head->addWidget(title, 1);
-		auto *add = plIconButton(this, "icon-plus", ":/res/images/plus.svg", text("Transitions.Add"));
-		connect(add, &QToolButton::clicked, this, [this, add]() { addMenu(add); });
-		head->addWidget(add);
-		layout->addLayout(head);
+		layout->addWidget(somun_section(this, text("Transitions.Type")));
+		cardsBox = new QWidget(this);
+		cards = new QGridLayout(cardsBox);
+		cards->setContentsMargins(0, 0, 0, 0);
+		cards->setSpacing(8);
+		layout->addWidget(cardsBox);
 
-		list = new QListWidget(this);
-		list->setToolTip(text("Transitions.ListTip"));
-		list->setContextMenuPolicy(Qt::CustomContextMenu);
-		connect(list, &QListWidget::currentRowChanged, this, [this](int row) { choose(row); });
-		connect(list, &QListWidget::itemDoubleClicked, this,
-			[this](QListWidgetItem *item) { openOptions(item->data(Qt::UserRole).toString()); });
-		connect(list, &QListWidget::customContextMenuRequested, this,
-			[this](const QPoint &pos) { itemMenu(pos); });
-		layout->addWidget(list, 1);
+		layout->addSpacing(8);
+		durationLabel = somun_section(this, text("Transitions.Duration"));
+		layout->addWidget(durationLabel);
+		auto *segRow = new QHBoxLayout();
+		segRow->setSpacing(0);
+		QStringList names = {QStringLiteral("300 ms"), QStringLiteral("500 ms"), QStringLiteral("1 s"),
+				     text("Transitions.DurationOther")};
+		for (int i = 0; i < 4; i++) {
+			seg[i] = somun_segment(this, names[i], i, 4);
+			segRow->addWidget(seg[i], 1);
+			connect(seg[i], &QPushButton::clicked, this, [this, i]() {
+				if (i < 3) {
+					otherOpen = false;
+					obs_frontend_set_transition_duration(PRESET_MS[i]);
+				} else {
+					otherOpen = true;
+					duration->setFocus();
+				}
+				refresh();
+			});
+		}
+		layout->addLayout(segRow);
 
-		auto *durationRow = new QHBoxLayout();
-		durationLabel = new QLabel(text("Transitions.Duration"), this);
-		durationRow->addWidget(durationLabel);
 		duration = new QSpinBox(this);
 		duration->setRange(50, 20000);
 		duration->setSingleStep(50);
 		duration->setSuffix(" ms");
 		connect(duration, &QSpinBox::valueChanged, this,
 			[](int value) { obs_frontend_set_transition_duration(value); });
-		durationRow->addWidget(duration, 1);
-		layout->addLayout(durationRow);
+		layout->addWidget(duration);
+		layout->addStretch(1);
 
 		auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
 		somun_footer(buttons);
@@ -170,6 +212,46 @@ public:
 	}
 
 private:
+	void rebuildCards()
+	{
+		while (QLayoutItem *item = cards->takeAt(0)) {
+			delete item->widget();
+			delete item;
+		}
+		cardButtons.clear();
+		int n = 0;
+		for (const TransitionInfo &each : transitions) {
+			auto *card = new TransitionCard(each.name, cardsBox);
+			card->setCheckable(true);
+			card->setFixedHeight(44);
+			card->setCursor(Qt::PointingHandCursor);
+			card->setStyleSheet(cardStyle());
+			card->setToolTip(text("Transitions.ListTip"));
+			card->setContextMenuPolicy(Qt::CustomContextMenu);
+			QString uuid = each.uuid;
+			connect(card, &QPushButton::clicked, this, [this, uuid]() { choose(uuid); });
+			card->onDoubleClick = [this, uuid]() {
+				openOptions(uuid);
+			};
+			connect(card, &QWidget::customContextMenuRequested, this,
+				[this, card, uuid](const QPoint &pos) { itemMenu(uuid, card->mapToGlobal(pos)); });
+			cards->addWidget(card, n / 3, n % 3);
+			cardButtons.push_back(card);
+			n++;
+		}
+		auto *add = new QPushButton(text("Transitions.AddCard"), cardsBox);
+		add->setObjectName(QStringLiteral("somunCardAdd"));
+		add->setFixedHeight(44);
+		add->setCursor(Qt::PointingHandCursor);
+		add->setStyleSheet(cardStyle());
+		add->setToolTip(text("Transitions.Add"));
+		connect(add, &QPushButton::clicked, this, [this, add]() { addMenu(add); });
+		cards->addWidget(add, n / 3, n % 3);
+		for (int c = 0; c < 3; c++) {
+			cards->setColumnStretch(c, 1);
+		}
+	}
+
 	void refresh()
 	{
 		std::vector<TransitionInfo> now = listTransitions();
@@ -182,46 +264,52 @@ private:
 		if (signature != shown) {
 			shown = signature;
 			transitions = now;
-			QSignalBlocker block(list);
-			list->clear();
-			for (const TransitionInfo &each : transitions) {
-				auto *item = new QListWidgetItem(each.name, list);
-				item->setData(Qt::UserRole, each.uuid);
-			}
+			rebuildCards();
 		}
 
 		bool fixed = false;
-		for (int row = 0; row < (int)transitions.size(); row++) {
-			if (transitions[row].uuid == current) {
-				fixed = transitions[row].fixed;
-				if (list->currentRow() != row) {
-					QSignalBlocker block(list);
-					list->setCurrentRow(row);
-				}
+		for (size_t i = 0; i < transitions.size() && i < cardButtons.size(); i++) {
+			bool on = transitions[i].uuid == current;
+			if (on) {
+				fixed = transitions[i].fixed;
 			}
+			if (cardButtons[i]->isChecked() != on) {
+				cardButtons[i]->setChecked(on);
+			}
+		}
+
+		int ms = obs_frontend_get_transition_duration();
+		int preset = -1;
+		for (int i = 0; i < 3; i++) {
+			if (ms == PRESET_MS[i]) {
+				preset = i;
+			}
+		}
+		if (preset < 0) {
+			otherOpen = true;
+		}
+		for (int i = 0; i < 4; i++) {
+			seg[i]->setChecked(otherOpen ? i == 3 : i == preset);
+			seg[i]->setEnabled(!fixed);
 		}
 		durationLabel->setEnabled(!fixed);
 		duration->setEnabled(!fixed);
-		int ms = obs_frontend_get_transition_duration();
+		duration->setVisible(otherOpen);
 		if (duration->value() != ms && !duration->hasFocus()) {
 			QSignalBlocker block(duration);
 			duration->setValue(ms);
 		}
 	}
 
-	void choose(int row)
+	void choose(const QString &uuid)
 	{
-		if (row < 0 || row >= (int)transitions.size()) {
-			return;
-		}
-		obs_source_t *transition = findTransition(transitions[row].uuid);
+		obs_source_t *transition = findTransition(uuid);
 		if (transition) {
 			obs_frontend_set_current_transition(transition);
 			obs_source_release(transition);
 		}
 		refresh();
 	}
-
 	/* "+": os tipos de transição que têm opções (Deslizar, Passar, Stinger, Para a cor...). */
 	void addMenu(QWidget *button)
 	{
@@ -248,13 +336,8 @@ private:
 		obs_source_release(transition);
 	}
 
-	void itemMenu(const QPoint &pos)
+	void itemMenu(const QString &uuid, const QPoint &globalPos)
 	{
-		QListWidgetItem *item = list->itemAt(pos);
-		if (!item) {
-			return;
-		}
-		QString uuid = item->data(Qt::UserRole).toString();
 		obs_source_t *transition = findTransition(uuid);
 		bool configurable = transition && obs_source_configurable(transition);
 		obs_source_release(transition);
@@ -267,7 +350,7 @@ private:
 		QAction *rename = menu.addAction(text("Transitions.Rename"));
 		menu.addSeparator();
 		QAction *remove = menu.addAction(text("Transitions.Remove"));
-		QAction *chosen = menu.exec(list->viewport()->mapToGlobal(pos));
+		QAction *chosen = menu.exec(globalPos);
 		if (chosen == options) {
 			openOptions(uuid);
 		} else if (chosen == rename) {
@@ -277,7 +360,11 @@ private:
 		}
 	}
 
-	QListWidget *list = nullptr;
+	QWidget *cardsBox = nullptr;
+	QGridLayout *cards = nullptr;
+	std::vector<QPushButton *> cardButtons;
+	QPushButton *seg[4] = {};
+	bool otherOpen = false;
 	QLabel *durationLabel = nullptr;
 	QSpinBox *duration = nullptr;
 	QTimer *timer = nullptr;

@@ -17,6 +17,11 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QFont>
+#include <QPainter>
+#include <QPainterPath>
+#include <QPixmap>
+#include <QToolButton>
+#include <QtMath>
 #include <QFontDatabase>
 #include <QLabel>
 #include <QHBoxLayout>
@@ -24,6 +29,8 @@
 #include <QStringList>
 #include <QVBoxLayout>
 #include <QWidget>
+
+#include <memory>
 
 QString somun_font_family()
 {
@@ -72,7 +79,7 @@ QString somun_window_style()
 		       "QWidget#somunWindow QScrollArea { background: transparent; }"
 		       "QWidget#somunWindow QScrollArea > QWidget > QWidget { background: transparent; }"
 		       "QFrame#somunPanel { background: %8; border: 1px solid %9; border-radius: 8px; }"
-		       "QLabel#somunPanelTitle { color: %10; }")
+		       "QLabel#somunPanelTitle { color: %10; font-size: 12px; font-weight: 600; }")
 		.arg(QString(SOMUN_BLACK))
 		.arg(font)
 		.arg(QString(SOMUN_TEXT))
@@ -82,7 +89,7 @@ QString somun_window_style()
 		.arg(QString(SOMUN_GRAY))
 		.arg(QString(SOMUN_PANEL))
 		.arg(QString(SOMUN_LINE))
-		.arg(QString(SOMUN_GRAY2));
+		.arg(QString(SOMUN_GRAY));
 }
 
 QLabel *somun_brand_label(QWidget *parent, const QString &word, int pixelSize)
@@ -207,4 +214,178 @@ void somun_footer(QDialogButtonBox *buttons)
 		close->setText(QString::fromUtf8(obs_module_text("Somun.Close")));
 		somun_make_primary(close);
 	}
+}
+
+QLabel *somun_section(QWidget *parent, const QString &text)
+{
+	auto *label = new QLabel(text, parent);
+	label->setStyleSheet(QStringLiteral("color: #8C8C8C; font-size: 12px; font-weight: 600;"));
+	return label;
+}
+
+QPushButton *somun_segment(QWidget *parent, const QString &text, int index, int count, int height)
+{
+	auto *b = new QPushButton(text, parent);
+	b->setCheckable(true);
+	b->setFixedHeight(height);
+	b->setCursor(Qt::PointingHandCursor);
+	QString corners = count == 1   ? QStringLiteral("border-radius:8px;")
+			  : index == 0 ? QStringLiteral("border-top-left-radius:8px;border-bottom-left-radius:8px;")
+			  : index == count - 1
+				  ? QStringLiteral("border-top-right-radius:8px;border-bottom-right-radius:8px;")
+				  : QString();
+	b->setStyleSheet(
+		QStringLiteral(
+			"QPushButton{margin:0;min-height:0;background:#232323;color:#F2F2F2;border:1px solid #3A3A3A;"
+			"border-radius:0;%1padding:2px 10px;}"
+			"QPushButton:checked{background:#FFFFFF;color:#141414;}"
+			"QPushButton:disabled{color:#8C8C8C;}"
+			"QPushButton:checked:disabled{background:#A8A8A8;color:#141414;}")
+			.arg(corners));
+	return b;
+}
+
+QPushButton *somun_more(QWidget *parent, QWidget *box, bool *open)
+{
+	auto *toggle = new QPushButton(parent);
+	toggle->setFlat(true);
+	toggle->setCursor(Qt::PointingHandCursor);
+	toggle->setStyleSheet(QStringLiteral("QPushButton { border: none; background: transparent; color: #A8A8A8;"
+					     " text-align: left; padding: 6px 0; font-weight: 600; }"
+					     "QPushButton:hover { color: #FFFFFF; }"));
+	auto state = std::make_shared<bool>(open ? *open : false);
+	auto paint = [toggle, box, state, open]() {
+		toggle->setText((*state ? QStringLiteral("\u25BE  ") : QStringLiteral("\u25B8  ")) +
+				QString::fromUtf8(obs_module_text("Somun.MoreOptions")));
+		box->setVisible(*state);
+		if (open) {
+			*open = *state;
+		}
+	};
+	paint();
+	QObject::connect(toggle, &QPushButton::clicked, toggle, [state, paint]() {
+		*state = !*state;
+		paint();
+	});
+	return toggle;
+}
+
+QString somun_list_style()
+{
+	return QStringLiteral(
+		"QListWidget { background: transparent; border: none; outline: none; }"
+		"QListWidget::item { background: #232323; border: 1px solid #232323; border-radius: 8px;"
+		" margin-bottom: 6px; color: #F2F2F2; }"
+		"QListWidget::item:hover { border-color: #3A3A3A; }"
+		"QListWidget::item:selected { background: #2A2A2A; border-color: #8C8C8C; color: #FFFFFF; }");
+}
+
+QPushButton *somun_toggle_icon(QWidget *parent, const QString &text, const QString &tip)
+{
+	auto *b = new QPushButton(text, parent);
+	b->setCheckable(true);
+	b->setFixedSize(30, 30);
+	b->setCursor(Qt::PointingHandCursor);
+	b->setToolTip(tip);
+	b->setStyleSheet(
+		QStringLiteral("QPushButton { margin: 0; min-height: 0; padding: 0; background: transparent;"
+			       " color: #A8A8A8; border: 1px solid #3A3A3A; border-radius: 7px;"
+			       " font-weight: 800; font-size: 14px; }"
+			       "QPushButton:hover { color: #F2F2F2; }"
+			       "QPushButton:checked { background: #FFFFFF; color: #141414; border-color: #FFFFFF; }"));
+	return b;
+}
+
+namespace {
+
+QPixmap drawIcon(const QString &name, bool on)
+{
+	const qreal ratio = 2.0;
+	QPixmap pix(int(32 * ratio), int(32 * ratio));
+	pix.setDevicePixelRatio(ratio);
+	pix.fill(Qt::transparent);
+	QPainter p(&pix);
+	p.setRenderHint(QPainter::Antialiasing);
+	QColor color = on ? QColor("#E6E6E6") : QColor("#8C8C8C");
+	QPen pen(color, 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+	p.setPen(pen);
+	p.setBrush(Qt::NoBrush);
+
+	if (name == QLatin1String("plus")) {
+		p.drawLine(QPointF(16, 9), QPointF(16, 23));
+		p.drawLine(QPointF(9, 16), QPointF(23, 16));
+	} else if (name == QLatin1String("gear")) {
+		QPainterPath path;
+		const int teeth = 8;
+		for (int i = 0; i < teeth * 4; i++) {
+			qreal angle = (i - 0.5) * (2 * 3.14159265358979 / (teeth * 4));
+			qreal r = (i % 4 == 1 || i % 4 == 2) ? 7.6 : 5.6;
+			QPointF pt(16 + r * qCos(angle), 16 + r * qSin(angle));
+			if (i == 0) {
+				path.moveTo(pt);
+			} else {
+				path.lineTo(pt);
+			}
+		}
+		path.closeSubpath();
+		p.drawPath(path);
+		p.drawEllipse(QPointF(16, 16), 2.4, 2.4);
+	} else if (name == QLatin1String("more")) {
+		p.setPen(Qt::NoPen);
+		p.setBrush(color);
+		for (qreal x : {10.0, 16.0, 22.0}) {
+			p.drawEllipse(QPointF(x, 16), 1.5, 1.5);
+		}
+	} else if (name == QLatin1String("eye")) {
+		QPainterPath path;
+		path.moveTo(7, 16);
+		path.quadTo(16, 7, 25, 16);
+		path.quadTo(16, 25, 7, 16);
+		p.drawPath(path);
+		p.drawEllipse(QPointF(16, 16), 2.6, 2.6);
+		if (!on) {
+			p.drawLine(QPointF(9, 23), QPointF(23, 9));
+		}
+	} else if (name == QLatin1String("lock")) {
+		p.drawRoundedRect(QRectF(10, 15, 12, 9), 2, 2);
+		QPainterPath shackle;
+		shackle.moveTo(12.5, 15);
+		shackle.lineTo(12.5, 12);
+		shackle.arcTo(QRectF(12.5, 8.5, 7, 7), 180, -180);
+		shackle.lineTo(19.5, on ? 15 : 11);
+		p.drawPath(shackle);
+	}
+	return pix;
+}
+
+} // namespace
+
+QIcon somun_icon(const QString &name)
+{
+	QIcon icon;
+	icon.addPixmap(drawIcon(name, true), QIcon::Normal, QIcon::On);
+	icon.addPixmap(drawIcon(name, false), QIcon::Normal, QIcon::Off);
+	if (name != QLatin1String("eye") && name != QLatin1String("lock")) {
+		/* Ícone comum (sem liga/desliga): sempre na cor clara. */
+		QIcon plain;
+		plain.addPixmap(drawIcon(name, true));
+		return plain;
+	}
+	return icon;
+}
+
+QToolButton *somun_icon_button(QWidget *parent, const QString &icon, const QString &tip)
+{
+	auto *button = new QToolButton(parent);
+	button->setIcon(somun_icon(icon));
+	button->setIconSize(QSize(20, 20));
+	button->setFixedSize(28, 28);
+	button->setToolTip(tip);
+	button->setCursor(Qt::PointingHandCursor);
+	button->setStyleSheet(QStringLiteral("QToolButton { margin: 0; padding: 0; background: transparent;"
+					     " border: 1px solid #3A3A3A; border-radius: 7px; }"
+					     "QToolButton:hover { background: #2A2A2A; }"
+					     "QToolButton:pressed { background: #3A3A3A; }"
+					     "QToolButton::menu-indicator { image: none; width: 0; }"));
+	return button;
 }

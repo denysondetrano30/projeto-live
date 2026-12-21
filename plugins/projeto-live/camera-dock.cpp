@@ -1939,7 +1939,9 @@ void showCardMenu(Card *card, const QPoint &where)
 	/* Parte B: encolher (tirinha), esconder (sai da fileira) e "vai limpa" (ignora o No programa). */
 	bool shrunk = entryFlag(scene, KEY_SHRUNK);
 	QAction *shrinkAction = menu.addAction(msg(shrunk ? "Entries.Grow" : "Entries.Shrink"));
+	shrinkAction->setToolTip(msg(shrunk ? "Entries.GrowHint" : "Entries.ShrinkHint")); /* live 12 */
 	QAction *hideAction = menu.addAction(msg("Entries.Hide"));
+	hideAction->setToolTip(msg("Entries.HideHint"));
 	QAction *cleanAction = menu.addAction(msg("Entries.Clean"));
 	cleanAction->setCheckable(true);
 	cleanAction->setChecked(entryGoesClean(scene));

@@ -9,12 +9,15 @@
 
 #pragma once
 
+#include <QIcon>
 #include <QString>
 #include <QStringList>
 
 class QDialog;
 class QDialogButtonBox;
 class QLabel;
+class QPushButton;
+class QToolButton;
 class QWidget;
 
 /* Cores do somun (as mesmas do site do Diretor). Vermelho só para o que está no ar, atrasado ou erro. */
@@ -69,3 +72,29 @@ QDialog *somun_dialog(QWidget *parent, const QString &windowTitle, const QString
 
 /* O pé das janelas no padrão: Cancelar (contorno) + Salvar (branco), ou só Fechar (branco). */
 void somun_footer(QDialogButtonBox *buttons);
+
+/* Live 12 etapa 3: as peças comuns das nossas janelas. */
+
+/* Título de seção: cinza, pequeno, sem caixa alta. */
+QLabel *somun_section(QWidget *parent, const QString &text);
+
+/* Um pedaço da escolha lado a lado (300 ms | 500 ms | 1 s): o marcado fica branco com letra preta.
+ * index/count dizem quais cantos arredondar. */
+QPushButton *somun_segment(QWidget *parent, const QString &text, int index, int count, int height = 34);
+
+/* A gaveta "▸ Mais opções": o botão abre e fecha a caixa (que começa como *open, se vier). */
+QPushButton *somun_more(QWidget *parent, QWidget *box, bool *open = nullptr);
+
+/* As listas no estilo das outras (cada linha num cartão escuro de cantos redondos). */
+QString somun_list_style();
+
+/* Botão pequeno de liga/desliga com uma letra ou ícone (o "B" do negrito). */
+QPushButton *somun_toggle_icon(QWidget *parent, const QString &text, const QString &tip);
+
+/* Live 12: os ícones de traço fino, desenhados aqui (os mesmos em todas as janelas).
+ * Nomes: "plus", "gear", "more", "eye", "lock". Ligado (On) e desligado (Off) no mesmo ícone:
+ * olho aberto/riscado, cadeado fechado/aberto. */
+QIcon somun_icon(const QString &name);
+
+/* Botão quadradinho só de ícone (+, engrenagem, ⋯), com o contorno fino. */
+QToolButton *somun_icon_button(QWidget *parent, const QString &icon, const QString &tip);
