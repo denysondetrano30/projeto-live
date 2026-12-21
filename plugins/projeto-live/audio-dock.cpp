@@ -36,7 +36,6 @@
 #include <QCheckBox>
 #include <QDialog>
 #include <QDialogButtonBox>
-#include <QMessageBox>
 #include <QSpinBox>
 #include <QComboBox>
 #include <QFrame>
@@ -284,6 +283,7 @@ void dialogoAgrupar(QWidget *de, const std::string &grupoId, const std::string &
 		obs_source_release(f);
 	}
 	auto *botoes = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialogo);
+	somun_footer(botoes);
 	QObject::connect(botoes, &QDialogButtonBox::accepted, &dialogo, &QDialog::accept);
 	QObject::connect(botoes, &QDialogButtonBox::rejected, &dialogo, &QDialog::reject);
 	col->addWidget(botoes);
@@ -819,6 +819,7 @@ public:
 		linha("Settings.PushMute", obs_source_push_to_mute_enabled(target),
 		      (int)obs_source_get_push_to_mute_delay(target), calar, tempoCalar);
 		auto *botoes = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialogo);
+		somun_footer(botoes);
 		connect(botoes, &QDialogButtonBox::accepted, &dialogo, &QDialog::accept);
 		connect(botoes, &QDialogButtonBox::rejected, &dialogo, &QDialog::reject);
 		col->addWidget(botoes);
@@ -957,12 +958,11 @@ public:
 			if (target) {
 				QString pergunta = QString::fromUtf8(obs_module_text("Som.RemoveChannelAsk"))
 							   .arg(QString::fromUtf8(obs_source_get_name(target)));
-				if (QMessageBox::question(this, QString::fromUtf8(obs_module_text("Som.Title")),
-							  pergunta) == QMessageBox::Yes &&
+				if (somun_ask(this, QString::fromUtf8(obs_module_text("Som.Title")), pergunta,
+					      QString(), QString::fromUtf8(obs_module_text("Somun.Remove"))) &&
 				    !pl_som_canal_tirar(target)) {
-					QMessageBox::information(
-						this, QString::fromUtf8(obs_module_text("Som.Title")),
-						QString::fromUtf8(obs_module_text("Som.RemoveChannelNo")));
+					somun_tell(this, QString::fromUtf8(obs_module_text("Som.Title")),
+						   QString::fromUtf8(obs_module_text("Som.RemoveChannelNo")));
 				}
 				obs_source_release(target);
 			}
@@ -1382,8 +1382,8 @@ public:
 		} else if (chosen == desfazer) {
 			QString pergunta = QString::fromUtf8(obs_module_text("Som.GrupoDesfazerAsk"))
 						   .arg(QString::fromUtf8(g.nome.c_str()));
-			if (QMessageBox::question(this, QString::fromUtf8(obs_module_text("Som.Title")), pergunta) ==
-			    QMessageBox::Yes) {
+			if (somun_ask(this, QString::fromUtf8(obs_module_text("Som.Title")), pergunta, QString(),
+				      QString::fromUtf8(obs_module_text("Somun.Ungroup")))) {
 				pl_mix_grupo_apagar(id.c_str());
 			}
 		}

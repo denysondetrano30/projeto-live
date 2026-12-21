@@ -1129,8 +1129,8 @@ private:
 			});
 			v->addWidget(check);
 		} else {
-			auto *title = new QLabel(QString::fromUtf8(obs_property_description(p)).toUpper(), box);
-			title->setStyleSheet(QStringLiteral("color: #8C8C8C; font-size: 11px; letter-spacing: 1px;"));
+			auto *title = new QLabel(QString::fromUtf8(obs_property_description(p)), box);
+			title->setStyleSheet(QStringLiteral("color: #8C8C8C; font-size: 12px; font-weight: 600;"));
 			v->addWidget(title);
 		}
 		if (open && content) {

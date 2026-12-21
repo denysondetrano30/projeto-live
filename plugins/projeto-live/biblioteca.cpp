@@ -7,6 +7,7 @@
  * (at your option) any later version.
  */
 
+#include "somun-style.h"
 #include "biblioteca.h"
 #include "artes.h"
 
@@ -17,7 +18,6 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
-#include <QMessageBox>
 #include <QSet>
 #include <QStringList>
 #include <QtEndian>
@@ -139,14 +139,13 @@ QString pl_bib_adicionar(PlBibTipo tipo, QWidget *parent, const QString &arquivo
 	if (tipo == PL_BIB_VST) {
 		int bits = pl_bib_dll_bits(escolhido);
 		if (bits != 64) {
-			QMessageBox::warning(parent, msg(titulo(tipo)),
-					     msg(bits == 32 ? "Bib.Vst32" : "Bib.VstNotDll"));
+			somun_tell(parent, msg(titulo(tipo)), msg(bits == 32 ? "Bib.Vst32" : "Bib.VstNotDll"));
 			return QString();
 		}
 	} else {
 		QString ext = origem.suffix().toLower();
 		if (ext != "cube" && ext != "png") {
-			QMessageBox::warning(parent, msg(titulo(tipo)), msg("Bib.LutNotLut"));
+			somun_tell(parent, msg(titulo(tipo)), msg("Bib.LutNotLut"));
 			return QString();
 		}
 	}
@@ -161,7 +160,7 @@ QString pl_bib_adicionar(PlBibTipo tipo, QWidget *parent, const QString &arquivo
 			QFile::remove(destino);
 		}
 		if (!QFile::exists(destino) && !QFile::copy(escolhido, destino)) {
-			QMessageBox::warning(parent, msg(titulo(tipo)), msg("Bib.CopyFailed"));
+			somun_tell(parent, msg(titulo(tipo)), msg("Bib.CopyFailed"));
 			return QString();
 		}
 	}
@@ -177,12 +176,12 @@ bool pl_bib_tirar(PlBibTipo tipo, const PlBibItem &item, QWidget *parent)
 	QString look = pl_look_file();
 	if (tipo == PL_BIB_LUT && !look.isEmpty() &&
 	    QFileInfo(look).absoluteFilePath().compare(item.caminho, Qt::CaseInsensitive) == 0) {
-		QMessageBox::information(parent, msg("Bib.Title"), msg("Bib.LutInUse"));
+		somun_tell(parent, msg("Bib.Title"), msg("Bib.LutInUse"));
 		return false;
 	}
 	if (!QFile::remove(item.caminho)) {
 		/* um .dll aberto num canal não pode ser apagado pelo Windows */
-		QMessageBox::information(parent, msg("Bib.Title"), msg("Bib.VstInUse"));
+		somun_tell(parent, msg("Bib.Title"), msg("Bib.VstInUse"));
 		return false;
 	}
 	blog(LOG_INFO, "[projeto-live] biblioteca: tirado %s", item.caminho.toUtf8().constData());

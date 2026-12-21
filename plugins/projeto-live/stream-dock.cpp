@@ -70,7 +70,6 @@
 #include <QListWidget>
 #include <QMainWindow>
 #include <QMenu>
-#include <QMessageBox>
 #include <QMetaObject>
 #include <QPointer>
 #include <QPushButton>
@@ -222,6 +221,7 @@ public:
 		help->hide();
 
 		auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
+		somun_footer(buttons);
 		connect(buttons, &QDialogButtonBox::accepted, this, [this]() { tryAccept(); });
 		connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
 		layout->addWidget(buttons);
@@ -356,7 +356,7 @@ private:
 				obs_properties_destroy(props);
 			}
 			if (serverList->count() == 0) {
-				QMessageBox::information(this, windowTitle(), moduleText("Stream.ServiceNoRtmp"));
+				somun_tell(this, windowTitle(), moduleText("Stream.ServiceNoRtmp"));
 			} else {
 				QString lastName = serviceList->property("lastName").toString();
 				if (name->text().trimmed().isEmpty() || name->text() == lastName) {
@@ -381,15 +381,14 @@ private:
 	{
 		if (name->text().trimmed().isEmpty() || server->text().trimmed().isEmpty() ||
 		    key->text().trimmed().isEmpty()) {
-			QMessageBox::warning(this, windowTitle(), moduleText("Stream.FillAll"));
+			somun_tell(this, windowTitle(), moduleText("Stream.FillAll"));
 			return;
 		}
 		/* Parte G4: o endereço do servidor colado no lugar da chave (aconteceu no teste de 22/11). */
 		pl_dest_info check = result();
 		if (pl_multistream_key_state(&check) == PL_KEY_ADDRESS &&
-		    QMessageBox::warning(this, windowTitle(), moduleText("Stream.KeyLooksLikeAddress"),
-					 QMessageBox::Save | QMessageBox::Cancel,
-					 QMessageBox::Cancel) != QMessageBox::Save) {
+		    !somun_ask(this, windowTitle(), moduleText("Stream.KeyLooksLikeAddress"), QString(),
+			       moduleText("Somun.Save"))) {
 			return;
 		}
 		accept();
@@ -1270,7 +1269,7 @@ private:
 	QLabel *sectionTitle(const QString &text)
 	{
 		auto *label = new QLabel(text, this);
-		label->setStyleSheet(QStringLiteral("color: #8C8C8C; font-size: 11px; letter-spacing: 1px;"));
+		label->setStyleSheet(QStringLiteral("color: #8C8C8C; font-size: 12px; font-weight: 600;"));
 		return label;
 	}
 
@@ -1393,7 +1392,7 @@ private:
 	{
 		auto *label = new QLabel(moduleText(text), parent);
 		label->setStyleSheet(
-			QStringLiteral("color: #8C8C8C; font-size: 11px; letter-spacing: 1px; padding-top: 8px;"));
+			QStringLiteral("color: #8C8C8C; font-size: 12px; font-weight: 600; padding-top: 8px;"));
 		form->addRow(label);
 		return label;
 	}
@@ -2356,7 +2355,7 @@ private:
 			return;
 		}
 		QString question = moduleText("Stream.RemoveQuestion").arg(QString::fromUtf8(dests[index].name));
-		if (QMessageBox::question(this, moduleText("Stream.Remove"), question) == QMessageBox::Yes) {
+		if (somun_ask(this, moduleText("Stream.Remove"), question, QString(), moduleText("Somun.Remove"))) {
 			dests.erase(dests.begin() + index);
 			rebuild();
 			changed();
@@ -2700,7 +2699,8 @@ private:
 		} else if (chosen == remove) {
 			QString question =
 				moduleText("Stream.RemoveQuestion").arg(QString::fromUtf8(dests[index].name));
-			if (QMessageBox::question(this, moduleText("Stream.Remove"), question) == QMessageBox::Yes) {
+			if (somun_ask(this, moduleText("Stream.Remove"), question, QString(),
+				      moduleText("Somun.Remove"))) {
 				dests.erase(dests.begin() + index);
 				rebuild();
 				changed();
@@ -2925,8 +2925,8 @@ public:
 
 	void reject() override
 	{
-		if (dirty && QMessageBox::question(this, windowTitle(), moduleText("Destinations.Discard")) !=
-				     QMessageBox::Yes) {
+		if (dirty && !somun_ask(this, windowTitle(), moduleText("Destinations.Discard"), QString(),
+					moduleText("Somun.Discard"))) {
 			return;
 		}
 		QDialog::reject();
@@ -2963,7 +2963,7 @@ private:
 	QLabel *sectionTitle(const QString &text)
 	{
 		auto *label = new QLabel(text, this);
-		label->setStyleSheet(QStringLiteral("color: #8C8C8C; font-size: 11px; letter-spacing: 1px;"));
+		label->setStyleSheet(QStringLiteral("color: #8C8C8C; font-size: 12px; font-weight: 600;"));
 		return label;
 	}
 
@@ -3145,7 +3145,7 @@ private:
 	QLabel *title(const QString &text)
 	{
 		auto *label = new QLabel(text, this);
-		label->setStyleSheet(QStringLiteral("color: #8C8C8C; font-size: 11px; letter-spacing: 1px;"));
+		label->setStyleSheet(QStringLiteral("color: #8C8C8C; font-size: 12px; font-weight: 600;"));
 		return label;
 	}
 

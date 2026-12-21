@@ -27,6 +27,7 @@
  * (at your option) any later version.
  */
 
+#include "somun-style.h"
 #include "camera-dock.h"
 #include "media-bar.h"
 
@@ -55,7 +56,6 @@
 #include <QList>
 #include <QMargins>
 #include <QMenu>
-#include <QMessageBox>
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QPainter>
@@ -1766,7 +1766,7 @@ void openAddSource(obs_source_t *sceneSource)
 		bool onAir = program == sceneSource;
 		obs_source_release(program);
 		if (!onAir) {
-			QMessageBox::information(dialogParent(), msg("Entries.AddSource"), msg("Entries.NeedStudio"));
+			somun_tell(dialogParent(), msg("Entries.AddSource"), msg("Entries.NeedStudio"));
 			return;
 		}
 	}
@@ -1798,7 +1798,7 @@ void organizeEntry(obs_source_t *sceneSource)
 		bool onAir = program == sceneSource;
 		obs_source_release(program);
 		if (!onAir) {
-			QMessageBox::information(dialogParent(), msg("Entries.Organize"), msg("Entries.NeedStudio"));
+			somun_tell(dialogParent(), msg("Entries.Organize"), msg("Entries.NeedStudio"));
 			return;
 		}
 	}
@@ -1854,7 +1854,7 @@ void renameEntry(obs_source_t *sceneSource)
 		return;
 	}
 	if (nameTaken(text)) {
-		QMessageBox::warning(dialogParent(), msg("Entries.Rename"), msg("Entries.NameTaken"));
+		somun_tell(dialogParent(), msg("Entries.Rename"), msg("Entries.NameTaken"));
 		return;
 	}
 	obs_source_set_name(sceneSource, text.toUtf8().constData());
@@ -1869,12 +1869,12 @@ void deleteEntry(obs_source_t *sceneSource)
 	obs_source_release(program);
 	obs_source_release(preview);
 	if (busy) {
-		QMessageBox::information(dialogParent(), msg("Entries.DeleteTitle"), msg("Entries.Busy"));
+		somun_tell(dialogParent(), msg("Entries.DeleteTitle"), msg("Entries.Busy"));
 		return;
 	}
 
 	QString text = msg("Entries.DeleteConfirm").arg(QString::fromUtf8(obs_source_get_name(sceneSource)));
-	if (QMessageBox::question(dialogParent(), msg("Entries.DeleteTitle"), text) != QMessageBox::Yes) {
+	if (!somun_ask(dialogParent(), msg("Entries.DeleteTitle"), text, QString(), msg("Somun.Remove"))) {
 		return;
 	}
 	obs_source_remove(sceneSource);
@@ -1891,7 +1891,7 @@ void newEntry()
 		return;
 	}
 	if (nameTaken(text)) {
-		QMessageBox::warning(dialogParent(), msg("Entries.NewTitle"), msg("Entries.NameTaken"));
+		somun_tell(dialogParent(), msg("Entries.NewTitle"), msg("Entries.NameTaken"));
 		return;
 	}
 

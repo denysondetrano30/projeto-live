@@ -71,7 +71,6 @@
 #include <QLineEdit>
 #include <QListWidgetItem>
 #include <QMenu>
-#include <QMessageBox>
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QPainter>
@@ -1191,7 +1190,7 @@ void pieceMenu(const std::string &id, const QPoint &where, QWidget *parent)
 		duplicatePiece(piece);
 	} else if (chosen == remove) {
 		QString text = msg("Artes.DeleteConfirm").arg(QString::fromStdString(piece->name));
-		if (QMessageBox::question(parent, msg("Artes.Delete"), text) == QMessageBox::Yes) {
+		if (somun_ask(parent, msg("Artes.Delete"), text, QString(), msg("Somun.Remove"))) {
 			deletePiece(id);
 		}
 	} else if (chosen == fixed || chosen == temporary) {

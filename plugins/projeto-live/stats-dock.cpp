@@ -26,7 +26,6 @@
 #include <QAction>
 #include <QLabel>
 #include <QMenu>
-#include <QMessageBox>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QString>
@@ -278,8 +277,8 @@ private:
 		} else if (takeOff && chosen == takeOff) {
 			QString question = QString::fromUtf8(obs_module_text("Stats.DestTakeOffConfirm"))
 						   .arg(QString::fromUtf8(info.name));
-			if (QMessageBox::question(this, QString::fromUtf8(obs_module_text("Stats.DestTakeOff")),
-						  question) == QMessageBox::Yes) {
+			if (somun_ask(this, QString::fromUtf8(obs_module_text("Stats.DestTakeOff")), question,
+				      QString(), QString::fromUtf8(obs_module_text("Stats.DestTakeOff")))) {
 				pl_multistream_take_off((size_t)index);
 			}
 		}
@@ -643,8 +642,8 @@ private:
 		} else if (takeOff && chosen == takeOff) {
 			QString question = QString::fromUtf8(obs_module_text("Stats.DestTakeOffConfirm"))
 						   .arg(QString::fromUtf8(info.name));
-			if (QMessageBox::question(this, QString::fromUtf8(obs_module_text("Stats.DestTakeOff")),
-						  question) == QMessageBox::Yes) {
+			if (somun_ask(this, QString::fromUtf8(obs_module_text("Stats.DestTakeOff")), question,
+				      QString(), QString::fromUtf8(obs_module_text("Stats.DestTakeOff")))) {
 				pl_multistream_take_off((size_t)index);
 			}
 		}

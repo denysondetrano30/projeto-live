@@ -14,10 +14,15 @@
 
 #include <obs-module.h>
 
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QFont>
 #include <QFontDatabase>
 #include <QLabel>
+#include <QHBoxLayout>
+#include <QPushButton>
 #include <QStringList>
+#include <QVBoxLayout>
 #include <QWidget>
 
 QString somun_font_family()
@@ -102,4 +107,104 @@ void somun_make_primary(QWidget *button)
 				      "QPushButton:pressed { background: #CFCFCF; }")
 				      .arg(QString(SOMUN_WHITE))
 				      .arg(QString(SOMUN_BLACK)));
+}
+
+QDialog *somun_dialog(QWidget *parent, const QString &windowTitle, const QString &title, const QString &sentence,
+		      const QStringList &buttons)
+{
+	auto *dialog = new QDialog(parent);
+	dialog->setAttribute(Qt::WA_DeleteOnClose);
+	dialog->setObjectName("somunWindow");
+	dialog->setStyleSheet(somun_window_style());
+	/* Rótulo de menu com "…" vira título sem as reticências. */
+	QString cleanTitle = windowTitle;
+	if (cleanTitle.endsWith(QString::fromUtf8("…"))) {
+		cleanTitle.chop(1);
+	}
+	dialog->setWindowTitle(cleanTitle);
+	dialog->setWindowFlag(Qt::WindowContextHelpButtonHint, false);
+
+	auto *outer = new QVBoxLayout(dialog);
+	outer->setContentsMargins(0, 0, 0, 0);
+	outer->setSpacing(0);
+
+	auto *body = new QWidget(dialog);
+	auto *bodyLayout = new QVBoxLayout(body);
+	bodyLayout->setContentsMargins(18, 18, 18, 18);
+	bodyLayout->setSpacing(6);
+	auto *big = new QLabel(title, body);
+	big->setWordWrap(true);
+	big->setStyleSheet("font-size: 16px; font-weight: 600;");
+	bodyLayout->addWidget(big);
+	if (!sentence.isEmpty()) {
+		auto *small = new QLabel(sentence, body);
+		small->setWordWrap(true);
+		small->setStyleSheet(QString("font-size: 13px; color: %1;").arg(QString(SOMUN_GRAY)));
+		bodyLayout->addWidget(small);
+	}
+	outer->addWidget(body);
+
+	auto *foot = new QWidget(dialog);
+	foot->setStyleSheet(QString("QWidget#somunFoot { border-top: 1px solid %1; }").arg(QString(SOMUN_LINE)));
+	foot->setObjectName("somunFoot");
+	auto *footLayout = new QHBoxLayout(foot);
+	footLayout->setContentsMargins(14, 12, 14, 12);
+	footLayout->setSpacing(8);
+	footLayout->addStretch(1);
+	QString cancel = QString::fromUtf8(obs_module_text("Somun.Cancel"));
+	for (int i = 0; i < buttons.size(); i++) {
+		auto *button = new QPushButton(buttons[i], foot);
+		button->setAutoDefault(false);
+		button->setMinimumWidth(88);
+		if (i == buttons.size() - 1) {
+			somun_make_primary(button);
+			button->setDefault(true);
+		}
+		/* done(0) é cancelar (igual a Esc e ao X); o botão i devolve i + 1. */
+		int code = buttons[i] == cancel ? 0 : i + 1;
+		QObject::connect(button, &QPushButton::clicked, dialog, [dialog, code]() { dialog->done(code); });
+		footLayout->addWidget(button);
+	}
+	outer->addWidget(foot);
+
+	dialog->setMinimumWidth(380);
+	dialog->setMaximumWidth(520);
+	return dialog;
+}
+
+int somun_choose(QWidget *parent, const QString &windowTitle, const QString &title, const QString &sentence,
+		 const QStringList &buttons)
+{
+	QDialog *dialog = somun_dialog(parent, windowTitle, title, sentence, buttons);
+	dialog->setAttribute(Qt::WA_DeleteOnClose, false);
+	int result = dialog->exec();
+	delete dialog;
+	return result - 1;
+}
+
+bool somun_ask(QWidget *parent, const QString &windowTitle, const QString &title, const QString &sentence,
+	       const QString &action)
+{
+	return somun_choose(parent, windowTitle, title, sentence,
+			    {QString::fromUtf8(obs_module_text("Somun.Cancel")), action}) == 1;
+}
+
+void somun_tell(QWidget *parent, const QString &windowTitle, const QString &title, const QString &sentence)
+{
+	somun_choose(parent, windowTitle, title, sentence, {QStringLiteral("OK")});
+}
+
+void somun_footer(QDialogButtonBox *buttons)
+{
+	if (QPushButton *save = buttons->button(QDialogButtonBox::Ok)) {
+		save->setText(QString::fromUtf8(obs_module_text("Somun.Save")));
+		somun_make_primary(save);
+	}
+	if (QPushButton *cancel = buttons->button(QDialogButtonBox::Cancel)) {
+		cancel->setText(QString::fromUtf8(obs_module_text("Somun.Cancel")));
+	}
+	if (QPushButton *close = buttons->button(QDialogButtonBox::Close)) {
+		close->setText(QString::fromUtf8(obs_module_text("Somun.Close")));
+		somun_make_primary(close);
+	}
 }

@@ -16,6 +16,7 @@
  * (at your option) any later version.
  */
 
+#include "somun-style.h"
 #include "transitions-dialog.h"
 #include "source-row.hpp"
 
@@ -158,6 +159,7 @@ public:
 		layout->addLayout(durationRow);
 
 		auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
+		somun_footer(buttons);
 		connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::close);
 		layout->addWidget(buttons);
 

@@ -126,7 +126,7 @@ public:
 
 		/* avisos */
 		auto *titulo = new QLabel(msg("Mesa.Events"), this);
-		titulo->setStyleSheet(QString("color: %1; font-size: 11px; letter-spacing: 1px;").arg(SOMUN_GRAY));
+		titulo->setStyleSheet(QString("color: %1; font-size: 12px; font-weight: 600;").arg(SOMUN_GRAY));
 		outer->addWidget(titulo);
 		log = new QLabel(this);
 		log->setStyleSheet(QString("color: %1;").arg(SOMUN_GRAY));

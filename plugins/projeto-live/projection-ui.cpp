@@ -11,6 +11,7 @@
  * (at your option) any later version.
  */
 
+#include "somun-style.h"
 #include "projection-link.h"
 
 #include <obs-frontend-api.h>
@@ -18,8 +19,8 @@
 
 #include <QLabel>
 #include <QMainWindow>
-#include <QMessageBox>
 #include <QStatusBar>
+#include <QDialog>
 #include <QTimer>
 
 namespace {
@@ -57,9 +58,8 @@ void refreshStatus()
 
 void forgetAll(void *)
 {
-	auto answer = QMessageBox::question(mainWindow(), moduleText("Projection.Forget"),
-					    moduleText("Projection.ForgetConfirm"));
-	if (answer == QMessageBox::Yes) {
+	if (somun_ask(mainWindow(), moduleText("Projection.Forget"), moduleText("Projection.ForgetConfirm"), QString(),
+		      moduleText("Somun.Forget"))) {
 		pl_projection_forget_all();
 	}
 }
@@ -102,17 +102,14 @@ void pl_projection_ui_load(void)
 void pl_projection_ui_ask(unsigned int ticket, const char *client_name)
 {
 	QWidget *window = mainWindow();
-	auto *box = new QMessageBox(QMessageBox::Question, moduleText("Projection.AskTitle"),
-				    moduleText("Projection.Ask").arg(QString::fromUtf8(client_name).toHtmlEscaped()),
-				    QMessageBox::Yes | QMessageBox::No, window);
-	box->setTextFormat(Qt::RichText);
-	box->setDefaultButton(QMessageBox::No);
-	box->setAttribute(Qt::WA_DeleteOnClose);
-	/* Sem travar o OBS: a resposta chega quando a pessoa clicar. */
-	QObject::connect(box, &QMessageBox::finished,
-			 [ticket](int result) { pl_projection_answer(ticket, result == QMessageBox::Yes); });
+	QDialog *box = somun_dialog(window, moduleText("Projection.AskTitle"),
+				    moduleText("Projection.AskQuestion").arg(QString::fromUtf8(client_name)),
+				    moduleText("Projection.AskNote"),
+				    {moduleText("Somun.Deny"), moduleText("Somun.Allow")});
+	/* Sem travar o OBS: a resposta chega quando a pessoa clicar (2 = Permitir). */
+	QObject::connect(box, &QDialog::finished, [ticket](int result) { pl_projection_answer(ticket, result == 2); });
 	/* A projeção desiste depois de 1 minuto; a pergunta some junto. */
-	QTimer::singleShot(60000, box, [box]() { box->done(QMessageBox::No); });
+	QTimer::singleShot(60000, box, [box]() { box->done(0); });
 	box->show();
 	box->raise();
 	box->activateWindow();
@@ -124,8 +121,7 @@ void pl_projection_ui_restart_notice(void)
 		return;
 	}
 	restartShown = true;
-	auto *box = new QMessageBox(QMessageBox::Information, moduleText("Projection.AskTitle"),
-				    moduleText("Projection.Restart"), QMessageBox::Ok, mainWindow());
-	box->setAttribute(Qt::WA_DeleteOnClose);
+	QDialog *box = somun_dialog(mainWindow(), moduleText("Projection.AskTitle"), moduleText("Projection.Restart"),
+				    QString(), {QStringLiteral("OK")});
 	box->show();
 }

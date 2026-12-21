@@ -56,7 +56,6 @@
 #include <QStackedWidget>
 #include <QListWidgetItem>
 #include <QMenu>
-#include <QMessageBox>
 #include <QSignalBlocker>
 #include <QStringList>
 #include <QEvent>
@@ -782,8 +781,12 @@ private:
 		} else if (chosen == filters) {
 			obs_frontend_open_source_filters(obs_sceneitem_get_source(item));
 		} else if (chosen == remove) {
-			QString text = msg("Studio.RemoveConfirm").arg(row->text());
-			if (QMessageBox::question(this, msg("Studio.RemoveSource"), text) == QMessageBox::Yes) {
+			/* O nome fica no widget da linha (row->text() é vazio): pega da fonte. */
+			obs_source_t *src = obs_sceneitem_get_source(item);
+			QString text =
+				msg("Studio.RemoveConfirm").arg(QString::fromUtf8(src ? obs_source_get_name(src) : ""));
+			if (somun_ask(this, msg("Studio.RemoveSource"), text, msg("Studio.RemoveNote"),
+				      msg("Somun.Remove"))) {
 				/* A pergunta pode ter demorado: procura o item de novo. */
 				if (obs_sceneitem_t *again = itemFor(row)) {
 					obs_sceneitem_remove(again);
@@ -1434,14 +1437,8 @@ public:
 			return;
 		}
 		if (!obs_frontend_recording_paused() && !recordingPausable()) {
-			QMessageBox box(this);
-			box.setWindowTitle(msg("Studio.RecordPause"));
-			box.setText(msg("Studio.RecordPauseCant"));
-			QPushButton *settings =
-				box.addButton(msg("Studio.RecordPauseSettings"), QMessageBox::AcceptRole);
-			box.addButton(msg("Studio.RecordPauseOk"), QMessageBox::RejectRole);
-			box.exec();
-			if (box.clickedButton() == settings) {
+			if (somun_choose(this, msg("Studio.RecordPause"), msg("Studio.RecordPauseCant"), QString(),
+					 {msg("Studio.RecordPauseOk"), msg("Studio.RecordPauseSettings")}) == 1) {
 				pl_record_window_open(this);
 			}
 			return;
@@ -1873,8 +1870,8 @@ private:
 		if (!pl_multistream_active()) {
 			/* 02/12: Configurações › Geral › "Perguntar antes de começar a transmissão". */
 			if (user && config_get_bool(user, "BasicWindow", "WarnBeforeStartingStream") &&
-			    QMessageBox::question(this, msg("Studio.StreamStart"), msg("Studio.StreamStartConfirm")) !=
-				    QMessageBox::Yes) {
+			    !somun_ask(this, msg("Studio.StreamStart"), msg("Studio.StreamStartConfirm"), QString(),
+				       msg("Studio.StreamStart"))) {
 				return;
 			}
 			/*
@@ -1884,19 +1881,15 @@ private:
 			 */
 			QString problems = pl_destinations_key_problems();
 			if (!problems.isEmpty()) {
-				QMessageBox box(QMessageBox::Warning, msg("Studio.StreamStart"),
-						msg("Studio.KeyProblems").arg(problems), QMessageBox::NoButton, this);
-				QPushButton *anyway =
-					box.addButton(msg("Studio.StreamAnyway"), QMessageBox::AcceptRole);
-				QPushButton *fix =
-					box.addButton(msg("Studio.OpenDestinations"), QMessageBox::ActionRole);
-				box.addButton(QMessageBox::Cancel);
-				box.exec();
-				if (box.clickedButton() == fix) {
+				int choice = somun_choose(this, msg("Studio.StreamStart"), msg("Studio.KeyCheck"),
+							  problems.trimmed(),
+							  {msg("Somun.Cancel"), msg("Studio.OpenDestinations"),
+							   msg("Studio.StreamAnyway")});
+				if (choice == 1) {
 					pl_destinations_window_open(this);
 					return;
 				}
-				if (box.clickedButton() != anyway) {
+				if (choice != 2) {
 					return;
 				}
 			}
@@ -1907,10 +1900,8 @@ private:
 				startedWithStream();
 				/* Pedido 10: aviso curto, sem travar (a transmissão já foi para os outros). */
 				if (!skipped.isEmpty()) {
-					auto *note = new QMessageBox(QMessageBox::Information,
-								     msg("Studio.StreamStart"), skipped,
-								     QMessageBox::Ok, this);
-					note->setAttribute(Qt::WA_DeleteOnClose);
+					QDialog *note = somun_dialog(this, msg("Studio.StreamStart"), skipped,
+								     QString(), {QStringLiteral("OK")});
 					note->setModal(false);
 					note->show();
 				}
@@ -1925,23 +1916,18 @@ private:
 						otherFormat = true;
 					}
 				}
-				QMessageBox box(QMessageBox::Information, msg("Studio.StreamStart"),
-						!skipped.isEmpty() ? skipped
-								   : msg(otherFormat ? "Format.NoDestinations"
-										     : "Studio.NoDestinations"),
-						QMessageBox::NoButton, this);
-				QPushButton *open =
-					box.addButton(msg("Studio.OpenDestinations"), QMessageBox::AcceptRole);
-				box.addButton(QMessageBox::Cancel);
-				box.exec();
-				if (box.clickedButton() == open) {
+				QString why = !skipped.isEmpty() ? skipped
+								 : msg(otherFormat ? "Format.NoDestinations"
+										   : "Studio.NoDestinations");
+				if (somun_choose(this, msg("Studio.StreamStart"), why, QString(),
+						 {msg("Somun.Cancel"), msg("Studio.OpenDestinations")}) == 1) {
 					pl_destinations_window_open(this);
 				}
 			}
 			return;
 		}
-		if (QMessageBox::question(this, msg("Studio.StreamStop"), msg("Studio.StreamStopConfirm")) ==
-		    QMessageBox::Yes) {
+		if (somun_ask(this, msg("Studio.StreamStop"), msg("Studio.StreamStopConfirm"), QString(),
+			      msg("Somun.Stop"))) {
 			pl_multistream_stop();
 			stoppedWithStream();
 		}
@@ -1988,8 +1974,8 @@ private:
 	{
 		config_t *user = obs_frontend_get_user_config();
 		if (pl_record_active() && user && config_get_bool(user, "BasicWindow", "WarnBeforeStoppingRecord") &&
-		    QMessageBox::question(this, msg("Studio.RecordStopTitle"), msg("Studio.RecordStopConfirm")) !=
-			    QMessageBox::Yes) {
+		    !somun_ask(this, msg("Studio.RecordStopTitle"), msg("Studio.RecordStopConfirm"), QString(),
+			       msg("Somun.Stop"))) {
 			return;
 		}
 		toggleRecord();

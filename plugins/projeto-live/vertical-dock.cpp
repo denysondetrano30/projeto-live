@@ -21,6 +21,7 @@
  * (at your option) any later version.
  */
 
+#include "somun-style.h"
 #include "vertical-dock.h"
 #include "photo.h"
 #include "source-row.hpp"
@@ -56,7 +57,6 @@
 #include <QMouseEvent>
 #include <QListWidget>
 #include <QMenu>
-#include <QMessageBox>
 #include <QPlatformSurfaceEvent>
 #include <QPoint>
 #include <QPushButton>
@@ -779,8 +779,7 @@ void addItemMenu(QMenu &menu, QWidget *parent, obs_sceneitem_t *item)
 		obs_source_t *taken = obs_get_source_by_name(bytes.constData());
 		if (taken) {
 			obs_source_release(taken);
-			QMessageBox::warning(parent, moduleText("Vertical.Menu.Rename"),
-					     moduleText("Vertical.Menu.NameTaken"));
+			somun_tell(parent, moduleText("Vertical.Menu.Rename"), moduleText("Vertical.Menu.NameTaken"));
 			return;
 		}
 		obs_source_set_name(obs_sceneitem_get_source(found), bytes.constData());
@@ -1501,6 +1500,7 @@ public:
 		choice->setToolTip(moduleText("Vertical.Swap.Help"));
 
 		auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
+		somun_footer(buttons);
 		connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
 		connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
 		layout->addWidget(buttons);

@@ -34,7 +34,6 @@
 #include <QSignalBlocker>
 #include <QLabel>
 #include <QMenu>
-#include <QMessageBox>
 #include <QPointer>
 #include <QPushButton>
 #include <QTimer>
@@ -793,7 +792,7 @@ private:
 			connect(a, &QAction::triggered, this, [this, nome]() {
 				int n = pl_som_placa_ligar(nome.toUtf8().constData());
 				if (n <= 0) {
-					QMessageBox::warning(this, msg("Som.Title"), msg("Som.CardFailed"));
+					somun_tell(this, msg("Som.Title"), msg("Som.CardFailed"));
 				} else {
 					abrirCanais(nome);
 				}
@@ -839,7 +838,7 @@ private:
 			connect(programas->addAction(QString::fromUtf8(p.first.c_str())), &QAction::triggered, this,
 				[this, valor, nome]() {
 					if (!pl_som_programa_adicionar(valor.c_str(), nome.toUtf8().constData())) {
-						QMessageBox::warning(this, msg("Som.Title"), msg("Som.ProgramFailed"));
+						somun_tell(this, msg("Som.Title"), msg("Som.ProgramFailed"));
 					}
 					mostrados.clear();
 					atualizarTopo();
@@ -930,7 +929,7 @@ private:
 		menu.exec(taxa->mapToGlobal(QPoint(0, taxa->height())));
 	}
 
-	void avisarReabrir() { QMessageBox::information(this, msg("Som.Title"), msg("Settings.RestartNow")); }
+	void avisarReabrir() { somun_tell(this, msg("Som.Title"), msg("Settings.RestartNow")); }
 
 	/* as saídas do fone: aparelhos do Windows e, para cada placa ligada, os pares de saídas */
 	void atualizarMisturas()
@@ -1018,7 +1017,7 @@ private:
 			int par = d.mid(2, barra - 2).toInt();
 			QString driver = d.mid(barra + 1);
 			if (!pl_mix_fone_saida_placa(driver.toUtf8().constData(), par)) {
-				QMessageBox::warning(this, msg("Som.Title"), msg("Som.Mix.CardOutFailed"));
+				somun_tell(this, msg("Som.Title"), msg("Som.Mix.CardOutFailed"));
 			}
 		}
 		saidasTextos.clear(); /* refaz a lista com a escolha de verdade */

@@ -10,7 +10,10 @@
 #pragma once
 
 #include <QString>
+#include <QStringList>
 
+class QDialog;
+class QDialogButtonBox;
 class QLabel;
 class QWidget;
 
@@ -42,3 +45,27 @@ QLabel *somun_brand_label(QWidget *parent, const QString &word, int pixelSize = 
 
 /* Deixa um botão com a cara do botão principal (branco, letra preta). */
 void somun_make_primary(QWidget *button);
+
+/* Live 12 (ela, 21/12): as nossas confirmações e avisos, no lugar das caixas do Windows.
+ * Janela com o nome da ação, uma frase grande (com o nome da coisa), uma frase cinza opcional e os
+ * botões à direita; o último é o principal (branco). */
+
+/* Pergunta: Cancelar + ação. Devolve true se escolheu a ação. */
+bool somun_ask(QWidget *parent, const QString &windowTitle, const QString &title, const QString &sentence,
+	       const QString &action);
+
+/* Aviso: só o botão OK. */
+void somun_tell(QWidget *parent, const QString &windowTitle, const QString &title, const QString &sentence = QString());
+
+/* Escolha com vários botões (o último é o principal). Devolve o índice, ou -1 se fechou ou cancelou.
+ * Um botão chamado "Cancelar" fecha sem escolha. */
+int somun_choose(QWidget *parent, const QString &windowTitle, const QString &title, const QString &sentence,
+		 const QStringList &buttons);
+
+/* A mesma janela sem esperar a resposta (para quem precisa abrir e seguir); o resultado vem em
+ * finished(int): o índice do botão + 1, ou 0 se cancelou. A janela se apaga sozinha ao fechar. */
+QDialog *somun_dialog(QWidget *parent, const QString &windowTitle, const QString &title, const QString &sentence,
+		      const QStringList &buttons);
+
+/* O pé das janelas no padrão: Cancelar (contorno) + Salvar (branco), ou só Fechar (branco). */
+void somun_footer(QDialogButtonBox *buttons);

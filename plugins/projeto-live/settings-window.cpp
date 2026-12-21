@@ -50,7 +50,6 @@
 #include <QListWidget>
 #include <QMainWindow>
 #include <QMenu>
-#include <QMessageBox>
 #include <QPointer>
 #include <QPushButton>
 #include <QScrollArea>
@@ -185,8 +184,8 @@ QString comboText(const obs_key_combination_t &c)
 
 QLabel *sectionTitle(const QString &text, QWidget *parent)
 {
-	auto *label = new QLabel(text.toUpper(), parent);
-	label->setStyleSheet(QStringLiteral("color: #8C8C8C; font-size: 11px; letter-spacing: 1px;"));
+	auto *label = new QLabel(text, parent);
+	label->setStyleSheet(QStringLiteral("color: #8C8C8C; font-size: 12px; font-weight: 600;"));
 	return label;
 }
 
@@ -1733,7 +1732,7 @@ private:
 		bool sizeChanged = wantSize != startOutSize;
 		if (sizeChanged && !parseSize(wantSize, cx, cy)) {
 			parts->setCurrentRow(0);
-			QMessageBox::information(this, msg("Settings.Title"), msg("Settings.BadSize"));
+			somun_tell(this, msg("Settings.Title"), msg("Settings.BadSize"));
 			return false;
 		}
 		QString wantFps = fpsCommon->currentData().toString();
@@ -1750,7 +1749,7 @@ private:
 			}
 			if (piece.size() > 2 || !okNum || !okDen || !fpsNum || !fpsDen || fpsNum / fpsDen > 1000) {
 				parts->setCurrentRow(0);
-				QMessageBox::information(this, msg("Settings.Title"), msg("Settings.BadFps"));
+				somun_tell(this, msg("Settings.Title"), msg("Settings.BadFps"));
 				return false;
 			}
 		}
@@ -1763,7 +1762,7 @@ private:
 		}
 		bool videoChanged = sizeChanged || fpsChanged || (effects & FX_VIDEO);
 		if (videoChanged && somethingOnAir()) {
-			QMessageBox::information(this, msg("Settings.Title"), msg("Settings.ImageBusy"));
+			somun_tell(this, msg("Settings.Title"), msg("Settings.ImageBusy"));
 			parts->setCurrentRow(0);
 			return false;
 		}
@@ -1829,7 +1828,7 @@ private:
 		}
 #ifdef _WIN32
 		if (startup && startup->isChecked() != startupOn() && !setStartup(startup->isChecked())) {
-			QMessageBox::warning(this, msg("Settings.Title"), msg("Settings.StartupFailed"));
+			somun_tell(this, msg("Settings.Title"), msg("Settings.StartupFailed"));
 		}
 #endif
 
@@ -1859,7 +1858,7 @@ private:
 		}
 		obs_frontend_save();
 		if (effects & FX_RESTART) {
-			QMessageBox::information(this, msg("Settings.Title"), msg("Settings.RestartNow"));
+			somun_tell(this, msg("Settings.Title"), msg("Settings.RestartNow"));
 		}
 		return true;
 	}
