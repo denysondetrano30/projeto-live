@@ -45,6 +45,8 @@ obs_source_t *pl_phone_video_source(struct pl_phone_video *video);
 
 /* Troca o endereço (srt://... ou tcp://...). Vazio = parar. */
 void pl_phone_video_set_url(struct pl_phone_video *video, const char *url);
+/* 21/12: o som do celular entra (true) ou não (false) no mixer. */
+void pl_phone_video_set_audio(struct pl_phone_video *video, bool on);
 
 /* Atraso medido desta câmera (do quadro filmado até sair do decodificador), em ms; -1 = sem medida. */
 int pl_phone_video_latency_ms(struct pl_phone_video *video);

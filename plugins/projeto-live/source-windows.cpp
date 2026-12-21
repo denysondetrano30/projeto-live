@@ -24,14 +24,18 @@
 #include "source-windows.h"
 #include "somun-style.h"
 #include "color-mode.h"
+#include "phone-source.h"
 
 #include <obs-frontend-api.h>
 #include <obs-module.h>
 #include <obs.h>
 #include <graphics/graphics.h>
 
+#include <QAbstractButton>
 #include <QAbstractItemModel>
 #include <QApplication>
+#include <QButtonGroup>
+#include <QPainter>
 #include <QCheckBox>
 #include <QColorDialog>
 #include <QComboBox>
@@ -87,7 +91,7 @@ const std::map<std::string, std::vector<std::string>> &mainKeys()
 {
 	static const std::map<std::string, std::vector<std::string>> keys = {
 		{"projeto_live_phone_source",
-		 {"connection", "this_computer", "sync_delay_auto", "sync_delay", "sync_latency", "somun_cor",
+		 {"connection", "sync_delay_auto", "sync_delay", "sync_latency", "phone_audio", "somun_cor",
 		  "somun_luz"}},
 		{"dshow_input", {"video_device_id", "res_type", "resolution"}},
 		{"ffmpeg_source", {"local_file", "looping", "restart_on_activate"}},
@@ -160,11 +164,51 @@ long long fromQColor(const QColor &c, bool alpha)
 /* ---------- Os ajustes de uma fonte ou filtro, desenhados por nós ---------- */
 
 /* Mostra as propriedades de "source" (todas, ou só as de "only"). Cada mudança vale na hora. */
+/* ---------- Molde novo (21/12, como a janela da cam. aprovada por ela) ---------- */
+
+/* Liga/desliga em forma de chave. */
+class Switch : public QAbstractButton {
+public:
+	explicit Switch(QWidget *parent = nullptr) : QAbstractButton(parent)
+	{
+		setCheckable(true);
+		setCursor(Qt::PointingHandCursor);
+		setFixedSize(46, 26);
+	}
+
+protected:
+	void paintEvent(QPaintEvent *) override
+	{
+		QPainter painter(this);
+		painter.setRenderHint(QPainter::Antialiasing);
+		painter.setPen(Qt::NoPen);
+		bool on = isChecked();
+		painter.setOpacity(isEnabled() ? 1.0 : 0.4);
+		painter.setBrush(QColor(on ? SOMUN_WHITE : SOMUN_LINE2));
+		painter.drawRoundedRect(QRectF(rect()), 13, 13);
+		painter.setBrush(QColor(on ? SOMUN_BLACK : SOMUN_GRAY));
+		painter.drawEllipse(QRectF(on ? 23 : 3, 3, 20, 20));
+	}
+};
+
+/* Pílulas: escolha curta (até 3 opções), a escolhida em branco. */
+QString pillStyle()
+{
+	return QStringLiteral(
+		"QPushButton { height: 32px; padding: 0 16px; border-radius: 16px; border: 1px solid #3A3A3A;"
+		" background: #232323; color: #A8A8A8; font-size: 14px; }"
+		"QPushButton:hover { color: #F2F2F2; }"
+		"QPushButton:checked { background: #FFFFFF; color: #141414; border-color: #FFFFFF;"
+		" font-weight: 600; }");
+}
+
 class PropsView : public QScrollArea {
 public:
-	PropsView(QWidget *parent, obs_source_t *source, const std::vector<std::string> *only)
+	PropsView(QWidget *parent, obs_source_t *source, const std::vector<std::string> *only,
+		  std::set<std::string> hide = {})
 		: QScrollArea(parent),
-		  source(obs_source_get_ref(source))
+		  source(obs_source_get_ref(source)),
+		  hidden(std::move(hide))
 	{
 		if (only) {
 			allowed.insert(only->begin(), only->end());
@@ -191,6 +235,7 @@ private:
 	obs_source_t *source = nullptr;
 	obs_properties_t *props = nullptr;
 	std::set<std::string> allowed;
+	std::set<std::string> hidden; /* ajustes que a janela mostra em outro lugar (ex.: Novo QR code) */
 	bool filtered = false;
 	int shownCount = 0;
 	bool rebuildQueued = false;
@@ -314,7 +359,7 @@ private:
 		while (p) {
 			const char *name = obs_property_name(p);
 			bool isMain = allowed.count(name ? name : "") > 0;
-			bool ok = obs_property_visible(p) &&
+			bool ok = obs_property_visible(p) && !hidden.count(name ? name : "") &&
 				  (mode == SHOW_ALL || (mode == SHOW_MAIN && isMain) || (mode == SHOW_REST && !isMain));
 			if (ok) {
 				addOne(p, column, settings);
@@ -327,7 +372,7 @@ private:
 	{
 		auto *label = new QLabel(QString::fromUtf8(obs_property_description(p)), parent);
 		label->setWordWrap(true);
-		label->setStyleSheet(QStringLiteral("color: #A8A8A8;"));
+		label->setStyleSheet(QStringLiteral("color: #8C8C8C; font-size: 12px; font-weight: 600;"));
 		return label;
 	}
 
@@ -337,8 +382,9 @@ private:
 		auto *row = new QWidget();
 		auto *v = new QVBoxLayout(row);
 		v->setContentsMargins(0, 0, 0, 0);
-		v->setSpacing(4);
-		if (withCaption) {
+		v->setSpacing(8);
+		const char *description = obs_property_description(p);
+		if (withCaption && description && *description) {
 			v->addWidget(caption(p, row));
 		}
 		v->addWidget(control);
@@ -356,15 +402,24 @@ private:
 		const char *name = obs_property_name(p);
 		switch (obs_property_get_type(p)) {
 		case OBS_PROPERTY_BOOL: {
-			auto *box = new QCheckBox(QString::fromUtf8(obs_property_description(p)));
+			/* 21/12: liga/desliga é uma chave, com o nome do lado */
+			auto *wrap = new QWidget();
+			auto *h = new QHBoxLayout(wrap);
+			h->setContentsMargins(0, 0, 0, 0);
+			auto *label = new QLabel(QString::fromUtf8(obs_property_description(p)), wrap);
+			label->setWordWrap(true);
+			auto *box = new Switch(wrap);
 			box->setChecked(obs_data_get_bool(settings, name));
-			connect(box, &QCheckBox::toggled, this, [this, p](bool on) {
+			box->setAccessibleName(label->text());
+			h->addWidget(label, 1);
+			h->addWidget(box);
+			connect(box, &QAbstractButton::toggled, this, [this, p](bool on) {
 				obs_data_t *s = obs_source_get_settings(source);
 				obs_data_set_bool(s, obs_property_name(p), on);
 				changed(p, s);
 				obs_data_release(s);
 			});
-			addRow(p, column, box, false);
+			addRow(p, column, wrap, false);
 			break;
 		}
 		case OBS_PROPERTY_INT:
@@ -780,6 +835,40 @@ private:
 			changed(p, s);
 			obs_data_release(s);
 		};
+		/* 21/12: escolha curta (2 ou 3 opções, nomes curtos) vira pílulas; a lista fica escondida e
+		 * guarda o valor. */
+		bool pills = !combo->isEditable() && count >= 2 && count <= 3;
+		for (size_t i = 0; pills && i < count; i++) {
+			const char *text = obs_property_list_item_name(p, i);
+			pills = !obs_property_list_item_disabled(p, i) && text &&
+				QString::fromUtf8(text).length() <= 18;
+		}
+		if (pills) {
+			auto *wrap = new QWidget();
+			auto *h = new QHBoxLayout(wrap);
+			h->setContentsMargins(0, 0, 0, 0);
+			h->setSpacing(8);
+			auto *group = new QButtonGroup(wrap);
+			group->setExclusive(true);
+			for (int i = 0; i < combo->count(); i++) {
+				auto *pill = new QPushButton(combo->itemText(i), wrap);
+				pill->setCheckable(true);
+				pill->setCursor(Qt::PointingHandCursor);
+				pill->setStyleSheet(pillStyle());
+				pill->setChecked(i == combo->currentIndex());
+				group->addButton(pill, i);
+				h->addWidget(pill);
+			}
+			h->addStretch(1);
+			combo->setParent(wrap);
+			combo->hide();
+			connect(group, &QButtonGroup::idClicked, this, [combo, apply](int id) {
+				combo->setCurrentIndex(id);
+				apply();
+			});
+			addRow(p, column, wrap);
+			return;
+		}
 		connect(combo, &QComboBox::activated, this, apply);
 		if (combo->isEditable()) {
 			connect(combo->lineEdit(), &QLineEdit::editingFinished, this, apply);
@@ -1076,79 +1165,6 @@ QFrame *footLine(QWidget *parent)
 	return line;
 }
 
-/* ---------- Janela de Propriedades ---------- */
-
-class PropertiesWindow : public QDialog {
-public:
-	PropertiesWindow(QWidget *parent, obs_source_t *source)
-		: QDialog(parent),
-		  source(obs_source_get_ref(source)),
-		  start(settingsJson(source))
-	{
-		setAttribute(Qt::WA_DeleteOnClose);
-		setWindowTitle(msg("SourceWin.PropertiesTitle").arg(QString::fromUtf8(obs_source_get_name(source))));
-		setMinimumSize(420, 300);
-		resize(520, 460);
-		setStyleSheet(QStringLiteral("QDialog { background: #1C1C1C; }"));
-
-		auto *outer = new QVBoxLayout(this);
-		outer->setContentsMargins(0, 0, 0, 14);
-		outer->setSpacing(0);
-		view = new PropsView(this, source, keysFor(source));
-		outer->addWidget(view, 1);
-		outer->addWidget(footLine(this));
-		outer->addSpacing(12);
-
-		auto *foot = new QHBoxLayout();
-		foot->setContentsMargins(16, 0, 16, 0);
-		foot->addStretch(1);
-		auto *cancel = new QPushButton(msg("Settings.Cancel"), this);
-		cancel->setStyleSheet(formStyle());
-		auto *save = primaryButton(msg("Settings.Save"), this);
-		foot->addWidget(cancel);
-		foot->addWidget(save);
-		outer->addLayout(foot);
-
-		connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
-		connect(save, &QPushButton::clicked, this, &QDialog::accept);
-	}
-
-	~PropertiesWindow() override { obs_source_release(source); }
-
-	void accept() override
-	{
-		kept = true;
-		obs_frontend_save();
-		QDialog::accept();
-	}
-
-	void reject() override
-	{
-		if (!kept) {
-			restoreSettings(source, start);
-		}
-		QDialog::reject();
-	}
-
-protected:
-	void closeEvent(QCloseEvent *event) override
-	{
-		if (!kept) {
-			restoreSettings(source, start);
-			kept = true;
-		}
-		QDialog::closeEvent(event);
-	}
-
-private:
-	obs_source_t *source = nullptr;
-	std::string start;
-	PropsView *view = nullptr;
-	bool kept = false;
-};
-
-QPointer<PropertiesWindow> propertiesWindow;
-
 /* ---------- Prévia da imagem na janela de Filtros ---------- */
 
 class PreviewView : public QWidget {
@@ -1271,6 +1287,229 @@ private:
 		}
 	}
 };
+
+/* ---------- Janela de Propriedades ---------- */
+
+/* 21/12 (ela): a imagem ao vivo à esquerda só onde ajuda: câmeras, captura de tela/janela e vídeo. */
+bool wantsPreview(obs_source_t *source)
+{
+	static const char *const ids[] = {"projeto_live_phone_source",
+					  "somun_webcam_source",
+					  "dshow_input",
+					  "av_capture_input",
+					  "v4l2_input",
+					  "monitor_capture",
+					  "screen_capture",
+					  "xshm_input",
+					  "window_capture",
+					  "game_capture",
+					  "ffmpeg_source",
+					  "vlc_source",
+					  "macos_avcapture",
+					  "macos_screen_capture"};
+	const char *id = obs_source_get_unversioned_id(source);
+	if (!id || !(obs_source_get_output_flags(source) & OBS_SOURCE_VIDEO)) {
+		return false;
+	}
+	for (const char *known : ids) {
+		if (strcmp(id, known) == 0) {
+			return true;
+		}
+	}
+	return false;
+}
+
+bool isPhone(obs_source_t *source)
+{
+	const char *id = obs_source_get_unversioned_id(source);
+	return id && strcmp(id, "projeto_live_phone_source") == 0;
+}
+
+class PropertiesWindow : public QDialog {
+public:
+	PropertiesWindow(QWidget *parent, obs_source_t *source)
+		: QDialog(parent),
+		  source(obs_source_get_ref(source)),
+		  start(settingsJson(source)),
+		  startName(QString::fromUtf8(obs_source_get_name(source)))
+	{
+		setAttribute(Qt::WA_DeleteOnClose);
+		setWindowTitle(msg("SourceWin.PropertiesTitle").arg(startName));
+		setStyleSheet(QStringLiteral("QDialog { background: #1C1C1C; }"));
+		bool preview = wantsPreview(source);
+		bool phone = isPhone(source);
+
+		auto *outer = new QVBoxLayout(this);
+		outer->setContentsMargins(0, 0, 0, 14);
+		outer->setSpacing(0);
+
+		/* Em cima: a palavra do tipo e o nome (troca ao salvar). */
+		auto *head = new QWidget(this);
+		head->setFixedHeight(56);
+		auto *hl = new QHBoxLayout(head);
+		hl->setContentsMargins(20, 0, 20, 0);
+		hl->setSpacing(14);
+		if (phone) {
+			hl->addWidget(somun_brand_label(head, QStringLiteral("cam"), 22));
+		} else {
+			const char *type = obs_source_get_display_name(obs_source_get_id(source));
+			auto *word = new QLabel(QString::fromUtf8(type ? type : "").toLower(), head);
+			word->setStyleSheet(QStringLiteral("color: #F2F2F2; font-size: 20px; font-weight: 800;"));
+			hl->addWidget(word);
+		}
+		auto *nameLabel = new QLabel(msg("SourceWin.NewName"), head);
+		nameLabel->setStyleSheet(QStringLiteral("color: #8C8C8C; font-size: 13px;"));
+		nameEdit = new QLineEdit(startName, head);
+		nameEdit->setFixedWidth(220);
+		nameEdit->setStyleSheet(formStyle());
+		hl->addWidget(nameLabel);
+		hl->addWidget(nameEdit);
+		hl->addStretch(1);
+		outer->addWidget(head);
+		outer->addWidget(footLine(this));
+
+		auto *body = new QHBoxLayout();
+		body->setContentsMargins(preview ? 20 : 0, preview ? 20 : 0, 0, 0);
+		body->setSpacing(preview ? 8 : 0);
+		if (preview) {
+			auto *left = new QVBoxLayout();
+			left->setSpacing(10);
+			auto *image = new PreviewView(this, source);
+			image->setFixedSize(520, 293);
+			left->addWidget(image);
+			auto *under = new QHBoxLayout();
+			under->setSpacing(10);
+			status = new QLabel(this);
+			status->setStyleSheet(QStringLiteral("color: #A8A8A8; font-size: 13px;"));
+			under->addWidget(status, 1);
+			if (phone) {
+				auto *newCode = new QPushButton(msg("NewQrCode"), this);
+				newCode->setCursor(Qt::PointingHandCursor);
+				newCode->setStyleSheet(pillStyle());
+				newCode->setToolTip(msg("NewQrCode.ToolTip"));
+				connect(newCode, &QPushButton::clicked, this, [this]() {
+					obs_properties_t *props = obs_source_properties(this->source);
+					obs_property_t *button = props ? obs_properties_get(props, "new_qr_code")
+								       : nullptr;
+					if (button) {
+						obs_property_button_clicked(button, this->source);
+					}
+					obs_properties_destroy(props);
+				});
+				under->addWidget(newCode);
+			}
+			left->addLayout(under);
+			left->addStretch(1);
+			body->addLayout(left);
+			if (phone) {
+				auto *timer = new QTimer(this);
+				connect(timer, &QTimer::timeout, this, [this]() { refreshStatus(); });
+				timer->start(1000);
+				refreshStatus();
+			}
+		}
+		std::set<std::string> hide;
+		if (phone) {
+			hide.insert("new_qr_code");
+		}
+		view = new PropsView(this, source, keysFor(source), hide);
+		body->addWidget(view, 1);
+		outer->addLayout(body, 1);
+		outer->addWidget(footLine(this));
+		outer->addSpacing(12);
+
+		auto *foot = new QHBoxLayout();
+		foot->setContentsMargins(16, 0, 16, 0);
+		foot->addStretch(1);
+		auto *cancel = new QPushButton(msg("Settings.Cancel"), this);
+		cancel->setStyleSheet(formStyle());
+		auto *save = primaryButton(msg("Settings.Save"), this);
+		foot->addWidget(cancel);
+		foot->addWidget(save);
+		outer->addLayout(foot);
+
+		connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
+		connect(save, &QPushButton::clicked, this, &QDialog::accept);
+
+		setMinimumSize(preview ? 860 : 420, preview ? 460 : 300);
+		resize(preview ? 960 : 520, preview ? 540 : 480);
+	}
+
+	~PropertiesWindow() override { obs_source_release(source); }
+
+	void accept() override
+	{
+		kept = true;
+		QString name = nameEdit->text().trimmed();
+		if (!name.isEmpty() && name != startName) {
+			QByteArray bytes = name.toUtf8();
+			obs_source_t *other = obs_get_source_by_name(bytes.constData());
+			if (!other) {
+				obs_source_set_name(source, bytes.constData());
+			}
+			obs_source_release(other);
+		}
+		obs_frontend_save();
+		QDialog::accept();
+	}
+
+	void reject() override
+	{
+		if (!kept) {
+			restoreSettings(source, start);
+		}
+		QDialog::reject();
+	}
+
+protected:
+	void closeEvent(QCloseEvent *event) override
+	{
+		if (!kept) {
+			restoreSettings(source, start);
+			kept = true;
+		}
+		QDialog::closeEvent(event);
+	}
+
+private:
+	obs_source_t *source = nullptr;
+	std::string start;
+	QString startName;
+	QLineEdit *nameEdit = nullptr;
+	QLabel *status = nullptr;
+	PropsView *view = nullptr;
+	bool kept = false;
+
+	/* Embaixo da imagem do cam.: por onde o celular chegou (app ou página) e o atraso dele. */
+	void refreshStatus()
+	{
+		if (!status) {
+			return;
+		}
+		QString text;
+		if (obs_source_t *web = pl_phone_web_ref(source)) {
+			obs_source_release(web);
+			text = msg("Cam.ViaPage");
+		} else {
+			struct pl_phone_status st;
+			if (pl_phone_get_status(source, &st) && st.has_image) {
+				text = msg("Cam.ViaApp");
+				if (st.volunteer[0]) {
+					text += QStringLiteral(" · ") + QString::fromUtf8(st.volunteer);
+				}
+				if (st.latency_ms >= 0) {
+					text += QStringLiteral(" · ") +
+						QString::number(st.latency_ms / 1000.0, 'f', 2) + QStringLiteral(" s");
+				}
+			}
+		}
+		if (status->text() != text) {
+			status->setText(text);
+		}
+	}
+};
+
+QPointer<PropertiesWindow> propertiesWindow;
 
 /* ---------- Janela de Filtros ---------- */
 

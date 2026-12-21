@@ -54,6 +54,7 @@ struct pl_phone_video {
 	char *name;
 	obs_source_t *output;
 	obs_source_t *audio_target; /* a fonte "Celular" (o som aparece no mixer com o nome dela) */
+	volatile bool no_audio;     /* 21/12: "Som do celular" desativado na janela da cam. */
 	struct pl_clock *clock;
 
 	pthread_t read_thread;
@@ -343,6 +344,9 @@ static struct obs_source_frame *convert_frame(const AVFrame *in)
 /* Entrega o som na hora certa (a mesma conta da imagem): o OBS toca no momento do `show_ns`. */
 static void output_audio(struct pl_phone_video *video, const AVFrame *frame, int64_t show_ns)
 {
+	if (os_atomic_load_bool(&video->no_audio)) {
+		return;
+	}
 	int channels = frame->ch_layout.nb_channels;
 	struct obs_source_audio audio = {0};
 	bool planar = true;
@@ -642,6 +646,13 @@ void pl_phone_video_destroy(struct pl_phone_video *video)
 obs_source_t *pl_phone_video_source(struct pl_phone_video *video)
 {
 	return video ? video->output : NULL;
+}
+
+void pl_phone_video_set_audio(struct pl_phone_video *video, bool on)
+{
+	if (video) {
+		os_atomic_set_bool(&video->no_audio, !on);
+	}
 }
 
 void pl_phone_video_set_url(struct pl_phone_video *video, const char *url)

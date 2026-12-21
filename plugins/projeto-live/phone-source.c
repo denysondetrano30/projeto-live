@@ -63,6 +63,7 @@
 /* 20/12: o "Celular sem app" de dentro (o mesmo QR serve à câmera comum do celular e ao app) */
 #define S_WEB_CODE "pair_code"
 #define S_WEB_APP_PAIR "app_pair"
+#define S_AUDIO "phone_audio" /* 21/12: "Som do celular" ativado/desativado */
 #define S_COR "somun_cor"
 #define S_LUZ "somun_luz"
 #define S_DELAY "sync_delay_ms"
@@ -734,6 +735,8 @@ static void phone_update(void *data, obs_data_t *settings)
 		obs_enum_sources(sync_delay_proc, NULL);
 	}
 
+	pl_phone_video_set_audio(ps->video, obs_data_get_bool(settings, S_AUDIO));
+
 	int port = (int)obs_data_get_int(settings, S_PORT);
 	if (port <= 0 || port > 65535) {
 		port = pick_port(ps->source);
@@ -922,6 +925,7 @@ static void phone_defaults(obs_data_t *settings)
 	obs_data_set_default_string(settings, S_MANUAL, "");
 	obs_data_set_default_string(settings, S_CONNECTION, MODE_WIFI);
 	obs_data_set_default_int(settings, S_DELAY, PL_SYNC_DEFAULT_MS);
+	obs_data_set_default_bool(settings, S_AUDIO, true);
 	obs_data_set_default_bool(settings, S_DELAY_AUTO, true);
 }
 
@@ -1009,11 +1013,14 @@ static obs_properties_t *phone_properties(void *data)
 	obs_property_set_long_description(manual, obs_module_text("ManualAddress.ToolTip"));
 
 	/* Sincronia: atraso de todas as câmeras (automático = o menor possível) e o medido desta. */
-	obs_property_t *delay_auto = obs_properties_add_bool(props, S_DELAY_AUTO, obs_module_text("Sync.Auto"));
+	/* 21/12 (janela nova da cam.): Atraso Automático | Manual, em pílulas */
+	obs_property_t *delay_auto = obs_properties_add_list(props, S_DELAY_AUTO, obs_module_text("Sync.Title"),
+							     OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_BOOL);
+	obs_property_list_add_bool(delay_auto, obs_module_text("Sync.AutoShort"), true);
+	obs_property_list_add_bool(delay_auto, obs_module_text("Sync.Manual"), false);
 	obs_property_set_long_description(delay_auto, obs_module_text("Sync.Auto.ToolTip"));
 	obs_property_set_modified_callback(delay_auto, delay_auto_modified);
-	obs_property_t *delay = obs_properties_add_int_slider(props, S_DELAY, obs_module_text("Sync.Delay"),
-							      PL_SYNC_MIN_MS, PL_SYNC_MAX_MS, 10);
+	obs_property_t *delay = obs_properties_add_int_slider(props, S_DELAY, "", PL_SYNC_MIN_MS, PL_SYNC_MAX_MS, 10);
 	obs_property_int_set_suffix(delay, " ms");
 	obs_property_set_long_description(delay, obs_module_text("Sync.Delay.ToolTip"));
 	if (ps) {
@@ -1028,10 +1035,16 @@ static obs_properties_t *phone_properties(void *data)
 		obs_properties_add_text(props, S_LATENCY, text, OBS_TEXT_INFO);
 	}
 
+	obs_properties_add_bool(props, S_AUDIO, obs_module_text("Cam.Audio"));
+
 	/* 20/12: a cor da câmera pela página (o app tem os controles dele). A janela do somun desenha
-	 * estes dois como faders com palavras. */
-	obs_properties_add_int_slider(props, S_COR, obs_module_text("WebCam.Cor"), -100, 100, 1);
-	obs_properties_add_int_slider(props, S_LUZ, obs_module_text("WebCam.Luz"), -PL_COR_LUZ_MAX, PL_COR_LUZ_MAX, 1);
+	 * estes dois como faders com palavras. 21/12: só aparecem com o celular pela página. */
+	bool web = ps && os_atomic_load_bool(&ps->use_web);
+	obs_property_t *cor = obs_properties_add_int_slider(props, S_COR, obs_module_text("WebCam.Cor"), -100, 100, 1);
+	obs_property_t *luz = obs_properties_add_int_slider(props, S_LUZ, obs_module_text("WebCam.Luz"),
+							    -PL_COR_LUZ_MAX, PL_COR_LUZ_MAX, 1);
+	obs_property_set_visible(cor, web);
+	obs_property_set_visible(luz, web);
 
 	return props;
 }
