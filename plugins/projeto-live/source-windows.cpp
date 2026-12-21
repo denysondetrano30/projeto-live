@@ -91,7 +91,7 @@ const std::map<std::string, std::vector<std::string>> &mainKeys()
 {
 	static const std::map<std::string, std::vector<std::string>> keys = {
 		{"projeto_live_phone_source",
-		 {"connection", "sync_delay_auto", "sync_delay", "sync_latency", "phone_audio", "somun_cor",
+		 {"connection", "sync_delay_auto", "sync_delay_ms", "sync_latency", "phone_audio", "somun_cor",
 		  "somun_luz"}},
 		{"dshow_input", {"video_device_id", "res_type", "resolution"}},
 		{"ffmpeg_source", {"local_file", "looping", "restart_on_activate"}},
@@ -194,11 +194,13 @@ protected:
 /* Pílulas: escolha curta (até 3 opções), a escolhida em branco. */
 QString pillStyle()
 {
+	/* 21/12: com o nome do objeto (somunPill), para o tema do programa não deixar a pílula quadrada */
 	return QStringLiteral(
-		"QPushButton { height: 32px; padding: 0 16px; border-radius: 16px; border: 1px solid #3A3A3A;"
-		" background: #232323; color: #A8A8A8; font-size: 14px; }"
-		"QPushButton:hover { color: #F2F2F2; }"
-		"QPushButton:checked { background: #FFFFFF; color: #141414; border-color: #FFFFFF;"
+		"QPushButton#somunPill { min-height: 32px; max-height: 32px; padding: 0 16px;"
+		" border-radius: 16px; border: 1px solid #3A3A3A; background: #232323; color: #A8A8A8;"
+		" font-size: 14px; }"
+		"QPushButton#somunPill:hover { color: #F2F2F2; }"
+		"QPushButton#somunPill:checked { background: #FFFFFF; color: #141414; border-color: #FFFFFF;"
 		" font-weight: 600; }");
 }
 
@@ -854,6 +856,7 @@ private:
 				auto *pill = new QPushButton(combo->itemText(i), wrap);
 				pill->setCheckable(true);
 				pill->setCursor(Qt::PointingHandCursor);
+				pill->setObjectName(QStringLiteral("somunPill"));
 				pill->setStyleSheet(pillStyle());
 				pill->setChecked(i == combo->currentIndex());
 				group->addButton(pill, i);
@@ -1385,6 +1388,7 @@ public:
 			if (phone) {
 				auto *newCode = new QPushButton(msg("NewQrCode"), this);
 				newCode->setCursor(Qt::PointingHandCursor);
+				newCode->setObjectName(QStringLiteral("somunPill"));
 				newCode->setStyleSheet(pillStyle());
 				newCode->setToolTip(msg("NewQrCode.ToolTip"));
 				connect(newCode, &QPushButton::clicked, this, [this]() {
