@@ -196,8 +196,9 @@ QString pillStyle()
 {
 	/* 21/12: com o nome do objeto (somunPill), para o tema do programa não deixar a pílula quadrada */
 	return QStringLiteral(
-		"QPushButton#somunPill { padding: 0 16px;"
-		" border-radius: 16px; border: 1px solid #3A3A3A; background: #232323; color: #A8A8A8;"
+		/* raio maior que metade da altura faz o Qt desenhar quadrado: margem zero e raio 15 em 34 px */
+		"QPushButton#somunPill { margin: 0px; padding: 0 16px; min-height: 0px;"
+		" border-radius: 15px; border: 1px solid #3A3A3A; background: #232323; color: #A8A8A8;"
 		" font-size: 14px; }"
 		"QPushButton#somunPill:hover { color: #F2F2F2; }"
 		"QPushButton#somunPill:checked { background: #FFFFFF; color: #141414; border-color: #FFFFFF;"
