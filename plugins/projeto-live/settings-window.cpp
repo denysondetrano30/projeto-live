@@ -64,6 +64,7 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <functional>
@@ -1427,33 +1428,90 @@ private:
 			};
 		};
 
-		linha("Sys.Profile", &perfis,
-		      {{"Sys.New", obs("actionNewProfile")},
-		       {"Sys.Duplicate", obs("actionDupProfile")},
-		       {"Sys.Rename", obs("actionRenameProfile")},
-		       {"Sys.Remove", obs("actionRemoveProfile")},
-		       {"Sys.Import", obs("actionImportProfile")},
-		       {"Sys.Export", obs("actionExportProfile")}});
-		linha("Sys.Collection", &colecoes,
-		      {{"Sys.NewF", obs("actionNewSceneCollection")},
-		       {"Sys.Duplicate", obs("actionDupSceneCollection")},
-		       {"Sys.Rename", obs("actionRenameSceneCollection")},
-		       {"Sys.Remove", obs("actionRemoveSceneCollection")},
-		       {"Sys.Import", obs("actionImportSceneCollection")},
-		       {"Sys.Export", obs("actionExportSceneCollection")},
-		       {"Sys.Missing", obs("actionShowMissingFiles")}});
+		/* Live 12 (ela, 21/12): Perfil e Coleção = lista + "⋯" (as 6 ações num menu); uma largura só. */
+		auto mais = [&](QHBoxLayout *row, std::vector<std::pair<const char *, std::function<void()>>> itens) {
+			auto *dots = new QToolButton(page);
+			dots->setText(QString::fromUtf8("⋯"));
+			dots->setPopupMode(QToolButton::InstantPopup);
+			dots->setCursor(Qt::PointingHandCursor);
+			dots->setFixedSize(30, 30);
+			dots->setStyleSheet(QStringLiteral(
+				"QToolButton { background: #232323; border: 1px solid #3A3A3A; border-radius: 6px;"
+				" color: #C8C8C8; font-size: 15px; }"
+				"QToolButton:hover { background: #2C2C2C; }"
+				"QToolButton::menu-indicator { image: none; width: 0; }"));
+			auto *menu = new QMenu(dots);
+			for (auto &item : itens) {
+				auto fn = item.second;
+				menu->addAction(msg(item.first), this, [this, fn]() {
+					fn();
+					QTimer::singleShot(800, this, [this]() { encherListas(); });
+				});
+			}
+			dots->setMenu(menu);
+			row->addWidget(dots);
+		};
+		auto lista = [&](const char *titulo, QComboBox **combo) {
+			layout->addWidget(sectionTitle(msg(titulo), page));
+			auto *row = new QHBoxLayout();
+			row->setSpacing(6);
+			*combo = new QComboBox(page);
+			(*combo)->setMinimumWidth(240);
+			row->addWidget(*combo, 1);
+			layout->addLayout(row);
+			return row;
+		};
+
+		QHBoxLayout *perfilRow = lista("Sys.Profile", &perfis);
+		mais(perfilRow, {{"Sys.New", obs("actionNewProfile")},
+				 {"Sys.Duplicate", obs("actionDupProfile")},
+				 {"Sys.Rename", obs("actionRenameProfile")},
+				 {"Sys.Remove", obs("actionRemoveProfile")},
+				 {"Sys.Import", obs("actionImportProfile")},
+				 {"Sys.Export", obs("actionExportProfile")}});
+		perfilRow->addStretch(1);
+		layout->addSpacing(8);
+
+		QHBoxLayout *colecaoRow = lista("Sys.Collection", &colecoes);
+		mais(colecaoRow, {{"Sys.NewF", obs("actionNewSceneCollection")},
+				  {"Sys.Duplicate", obs("actionDupSceneCollection")},
+				  {"Sys.Rename", obs("actionRenameSceneCollection")},
+				  {"Sys.Remove", obs("actionRemoveSceneCollection")},
+				  {"Sys.Import", obs("actionImportSceneCollection")},
+				  {"Sys.Export", obs("actionExportSceneCollection")}});
+		{
+			auto *missing = new QPushButton(msg("Sys.Missing"), page);
+			missing->setStyleSheet(estiloBotao);
+			missing->setAutoDefault(false);
+			connect(missing, &QPushButton::clicked, this, [obs]() { obs("actionShowMissingFiles")(); });
+			colecaoRow->addWidget(missing);
+		}
+		colecaoRow->addStretch(1);
+		layout->addSpacing(8);
+
 		linha("Sys.Recordings", nullptr,
 		      {{"Sys.ShowRecordings", obs("actionShow_Recordings")}, {"Sys.Remux", obs("actionRemux")}});
 		linha("Sys.Folders", nullptr,
 		      {{"Sys.SettingsFolder", obs("actionShowSettingsFolder")},
-		       {"Sys.ProfileFolder", obs("actionShowProfileFolder")}});
-		linha("Sys.Logs", nullptr,
-		      {{"Sys.ShowLogs", obs("actionShowLogs")},
-		       {"Sys.CurrentLog", obs("actionViewCurrentLog")},
+		       {"Sys.ProfileFolder", obs("actionShowProfileFolder")},
 		       {"Sys.CrashLogs", obs("actionShowCrashLogs")}});
+		/* "Registros…" no fim da linha das pastas: menu com abrir a pasta e ver o registro atual */
+		{
+			auto *row = static_cast<QHBoxLayout *>(layout->itemAt(layout->count() - 2)->layout());
+			auto *logs = new QPushButton(msg("Sys.Logs"), page);
+			logs->setStyleSheet(estiloBotao +
+					    QStringLiteral("QPushButton::menu-indicator { image: none; width: 0; }"));
+			logs->setAutoDefault(false);
+			auto *menu = new QMenu(logs);
+			menu->addAction(msg("Sys.ShowLogs"), this, [obs]() { obs("actionShowLogs")(); });
+			menu->addAction(msg("Sys.CurrentLog"), this, [obs]() { obs("actionViewCurrentLog")(); });
+			logs->setMenu(menu);
+			if (row) {
+				row->insertWidget(row->count() - 1, logs);
+			}
+		}
 		linha("Sys.Program", nullptr,
-		      {{"Sys.Plugins", obs("actionOpenPluginManager")},
-		       {"Sys.Repair", obs("actionRepair")},
+		      {{"Sys.Repair", obs("actionRepair")},
 		       {"Sys.SafeMode", obs("actionRestartSafe")},
 		       {"Sys.TestDesk",
 			[this]() {
@@ -1649,6 +1707,7 @@ private:
 		QWidget *page = newPage(layout);
 
 		config_t *user = obs_frontend_get_user_config();
+		layout->addWidget(sectionTitle(msg("Settings.CloseOpenTitle"), page));
 		confirm = new QCheckBox(msg("Settings.ConfirmExit"), page);
 		confirm->setChecked(user && config_get_bool(user, "General", "ConfirmOnExit"));
 		layout->addWidget(confirm);
@@ -1662,6 +1721,87 @@ private:
 		layout->addWidget(hintLabel(msg("Settings.StartupHint"), page));
 #endif
 
+		/* Live 12 (ela, 21/12): "Ímã na prévia" à vista, com botões; outro valor de distância no Mais opções. */
+		layout->addSpacing(8);
+		layout->addWidget(sectionTitle(msg("Settings.MagnetTitle"), page));
+		layout->addWidget(hintLabel(msg("Settings.MagnetText"), page));
+		auto *magnetRow = new QHBoxLayout();
+		magnetRow->setSpacing(0);
+		const char *magnetKeys[3] = {"ScreenSnapping", "SourceSnapping", "CenterSnapping"};
+		const char *magnetTexts[4] = {"Settings.MagnetEdges", "Settings.SnapSources", "Settings.SnapCenter",
+					      "Settings.MagnetOff"};
+		bool snapOn = user && config_get_bool(user, "BasicWindow", "SnappingEnabled");
+		bool startPlaces[3];
+		QPushButton *magnet[4];
+		for (int i = 0; i < 4; i++) {
+			magnet[i] = segment(msg(magnetTexts[i]), i, 4, page);
+			magnet[i]->setMinimumHeight(34);
+			magnetRow->addWidget(magnet[i], 1);
+			if (i < 3) {
+				startPlaces[i] = user && config_get_bool(user, "BasicWindow", magnetKeys[i]);
+				magnet[i]->setChecked(snapOn && startPlaces[i]);
+			}
+		}
+		magnet[3]->setChecked(!snapOn);
+		magnetRow->addStretch(0);
+		layout->addLayout(magnetRow);
+		auto syncOff = [magnet]() {
+			bool any = magnet[0]->isChecked() || magnet[1]->isChecked() || magnet[2]->isChecked();
+			magnet[3]->setChecked(!any);
+		};
+		for (int i = 0; i < 3; i++) {
+			connect(magnet[i], &QPushButton::clicked, this, syncOff);
+		}
+		connect(magnet[3], &QPushButton::clicked, this, [magnet]() {
+			for (int i = 0; i < 3; i++) {
+				magnet[i]->setChecked(false);
+			}
+			magnet[3]->setChecked(true);
+		});
+		std::array<QPushButton *, 4> magnetButtons = {magnet[0], magnet[1], magnet[2], magnet[3]};
+		std::array<bool, 3> startArr = {startPlaces[0], startPlaces[1], startPlaces[2]};
+		addOption(
+			[magnetButtons, snapOn, startArr]() {
+				bool off = magnetButtons[3]->isChecked();
+				if (off != !snapOn) {
+					return true;
+				}
+				for (int i = 0; i < 3 && !off; i++) {
+					if (magnetButtons[i]->isChecked() != startArr[i]) {
+						return true;
+					}
+				}
+				return false;
+			},
+			[magnetButtons, magnetKeys]() {
+				config_t *c = obs_frontend_get_user_config();
+				if (!c) {
+					return;
+				}
+				bool off = magnetButtons[3]->isChecked();
+				config_set_bool(c, "BasicWindow", "SnappingEnabled", !off);
+				/* desligado: guarda os lugares como estavam, para voltar igual */
+				for (int i = 0; i < 3 && !off; i++) {
+					config_set_bool(c, "BasicWindow", magnetKeys[i], magnetButtons[i]->isChecked());
+				}
+			},
+			FX_UI);
+
+		auto *distRow = new QHBoxLayout();
+		distRow->setSpacing(0);
+		distRow->addWidget(fieldLabel(msg("Settings.MagnetDistance"), page));
+		distRow->addSpacing(12);
+		const int distValues[3] = {3, 5, 10};
+		QPushButton *dist[3];
+		for (int i = 0; i < 3; i++) {
+			dist[i] = segment(QStringLiteral("%1 px").arg(distValues[i]), i, 3, page);
+			dist[i]->setMinimumHeight(34);
+			dist[i]->setFixedWidth(72);
+			distRow->addWidget(dist[i]);
+		}
+		distRow->addStretch(1);
+		layout->addLayout(distRow);
+
 		QVBoxLayout *more = addMore(layout, page);
 
 		more->addWidget(sectionTitle(msg("Settings.LiveTitle"), page));
@@ -1674,13 +1814,23 @@ private:
 
 		more->addSpacing(6);
 		more->addWidget(sectionTitle(msg("Settings.PreviewTitle"), page));
-		addBool(more, page, USER, "BasicWindow", "SnappingEnabled", "Settings.Snap", FX_UI,
-			"Settings.SnapHint");
-		addBool(more, page, USER, "BasicWindow", "ScreenSnapping", "Settings.SnapScreen", FX_UI);
-		addBool(more, page, USER, "BasicWindow", "SourceSnapping", "Settings.SnapSources", FX_UI);
-		addBool(more, page, USER, "BasicWindow", "CenterSnapping", "Settings.SnapCenter", FX_UI);
-		addNumber(more, page, USER, "BasicWindow", "SnapDistance", "Settings.SnapDistance", 0, 100,
-			  QStringLiteral(" px"), FX_UI, true);
+		QSpinBox *distSpin = addNumber(more, page, USER, "BasicWindow", "SnapDistance", "Settings.SnapDistance",
+					       0, 100, QStringLiteral(" px"), FX_UI, true);
+		auto showDist = [dist, distValues, distSpin]() {
+			for (int i = 0; i < 3; i++) {
+				dist[i]->setChecked(distSpin->value() == distValues[i]);
+			}
+		};
+		showDist();
+		connect(distSpin, &QSpinBox::valueChanged, this, showDist);
+		for (int i = 0; i < 3; i++) {
+			int value = distValues[i];
+			connect(dist[i], &QPushButton::clicked, this, [distSpin, value, showDist]() {
+				distSpin->setValue(value);
+				showDist();
+			});
+		}
+
 		addBool(more, page, USER, "BasicWindow", "ShowSafeAreas", "Settings.SafeAreas", FX_UI,
 			"Settings.SafeAreasHint");
 		addBool(more, page, USER, "BasicWindow", "SpacingHelpersEnabled", "Settings.SpacingHelpers", FX_UI,
