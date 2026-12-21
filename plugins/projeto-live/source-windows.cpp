@@ -196,7 +196,7 @@ QString pillStyle()
 {
 	/* 21/12: com o nome do objeto (somunPill), para o tema do programa não deixar a pílula quadrada */
 	return QStringLiteral(
-		"QPushButton#somunPill { min-height: 32px; max-height: 32px; padding: 0 16px;"
+		"QPushButton#somunPill { padding: 0 16px;"
 		" border-radius: 16px; border: 1px solid #3A3A3A; background: #232323; color: #A8A8A8;"
 		" font-size: 14px; }"
 		"QPushButton#somunPill:hover { color: #F2F2F2; }"
@@ -858,6 +858,8 @@ private:
 				pill->setCursor(Qt::PointingHandCursor);
 				pill->setObjectName(QStringLiteral("somunPill"));
 				pill->setStyleSheet(pillStyle());
+				pill->setFixedHeight(
+					34); /* 21/12: a altura na própria pílula (no estilo, cortava embaixo) */
 				pill->setChecked(i == combo->currentIndex());
 				group->addButton(pill, i);
 				h->addWidget(pill);
@@ -1390,6 +1392,8 @@ public:
 				newCode->setCursor(Qt::PointingHandCursor);
 				newCode->setObjectName(QStringLiteral("somunPill"));
 				newCode->setStyleSheet(pillStyle());
+				newCode->setFixedHeight(
+					34); /* 21/12: a altura na própria pílula (no estilo, cortava embaixo) */
 				newCode->setToolTip(msg("NewQrCode.ToolTip"));
 				connect(newCode, &QPushButton::clicked, this, [this]() {
 					obs_properties_t *props = obs_source_properties(this->source);
