@@ -22,6 +22,7 @@
  */
 
 #include "studio-window.h"
+#include "somun-fontes.h"
 #include "media-bar.h"
 
 #include <obs-frontend-api.h>
@@ -52,6 +53,7 @@
 #include <QContextMenuEvent>
 #include <QListWidget>
 #include <QMainWindow>
+#include <QMap>
 #include <QMenuBar>
 #include <QStackedWidget>
 #include <QListWidgetItem>
@@ -634,6 +636,7 @@ public:
 		}
 		if (signature == shown) {
 			releaseItems(items);
+			updateThumbs();
 			return;
 		}
 		shown = signature;
@@ -641,6 +644,8 @@ public:
 		qlonglong current = list->currentItem() ? list->currentItem()->data(Qt::UserRole).toLongLong() : -1;
 		QSignalBlocker block(list);
 		list->clear();
+		thumbs.clear();
+		thumbTick = 0;
 		/* O OBS guarda do fundo para a frente; a lista mostra a frente em cima. */
 		for (auto it = items.rbegin(); it != items.rend(); ++it) {
 			obs_sceneitem_t *item = *it;
@@ -659,8 +664,10 @@ public:
 			};
 			bool shownNow = obs_sceneitem_visible(item);
 			bool lockedNow = obs_sceneitem_locked(item);
-			auto *widget = new PLSourceRow(list, name, shownNow, lockedNow, onVisible, onLock);
-			row->setSizeHint(QSize(0, std::max(widget->sizeHint().height(), 26)));
+			auto *widget = new PLSourceRow(list, name, shownNow, lockedNow, onVisible, onLock,
+						       pl_source_kind(src), true);
+			row->setSizeHint(QSize(0, std::max(widget->sizeHint().height(), 44)));
+			thumbs[id] = widget->thumb;
 			list->setItemWidget(row, widget);
 			if (row->data(Qt::UserRole).toLongLong() == current) {
 				list->setCurrentItem(row);
@@ -670,6 +677,29 @@ public:
 	}
 
 private:
+	/* Live 13: as miniaturas se atualizam devagar (uma foto por fonte a cada ~2 s), só com a janela à vista. */
+	void updateThumbs()
+	{
+		if (!isVisible() || pages->currentIndex() != 0 || thumbs.isEmpty()) {
+			return;
+		}
+		if (thumbTick++ % 8 != 0) {
+			return;
+		}
+		for (auto it = thumbs.begin(); it != thumbs.end(); ++it) {
+			obs_sceneitem_t *item = itemById(it.key());
+			QPointer<QLabel> target = it.value();
+			if (!item || !target) {
+				continue;
+			}
+			pl_snapshot(obs_sceneitem_get_source(item), QSize(64, 36), target, [target](const QImage &image) {
+				if (target && !image.isNull()) {
+					target->setPixmap(QPixmap::fromImage(image));
+				}
+			});
+		}
+	}
+
 	/* As duas páginas iguais: o "+" e a engrenagem de cima valem para a página aberta. */
 	void showPage(int index) { pages->setCurrentIndex(index); }
 
@@ -757,10 +787,16 @@ private:
 		QAction *properties = nullptr;
 		QAction *filters = nullptr;
 		QAction *remove = nullptr;
+		QAction *lockAction = nullptr;
 		if (row) {
 			menu.addSeparator();
 			properties = menu.addAction(msg("Studio.Properties"));
 			filters = menu.addAction(msg("Studio.Filters"));
+			lockAction = menu.addAction(QString::fromUtf8("Travar"));
+			lockAction->setCheckable(true);
+			if (obs_sceneitem_t *it = itemFor(row)) {
+				lockAction->setChecked(obs_sceneitem_locked(it));
+			}
 			menu.addSeparator();
 			remove = menu.addAction(msg("Studio.RemoveSource"));
 		}
@@ -781,6 +817,8 @@ private:
 			obs_frontend_open_source_properties(obs_sceneitem_get_source(item));
 		} else if (chosen == filters) {
 			obs_frontend_open_source_filters(obs_sceneitem_get_source(item));
+		} else if (chosen == lockAction) {
+			obs_sceneitem_set_locked(item, lockAction->isChecked());
 		} else if (chosen == remove) {
 			/* O nome fica no widget da linha (row->text() é vazio): pega da fonte. */
 			obs_source_t *src = obs_sceneitem_get_source(item);
@@ -797,6 +835,8 @@ private:
 		shown.clear();
 	}
 
+	QMap<qlonglong, QPointer<QLabel>> thumbs;
+	int thumbTick = 0;
 	obs_weak_source_t *weak = nullptr;
 	QToolButton *addButton = nullptr;
 	QToolButton *gearButton = nullptr;
@@ -1515,6 +1555,7 @@ private:
 		menu.addSeparator();
 
 		QAction *deck = menu.addAction(msg("Deck.Menu"));
+		QAction *assistente = menu.addAction(QString::fromUtf8("Assistente"));
 		QAction *report = menu.addAction(msg("Relatar.Menu"));
 
 		QAction *chosen = menu.exec(moreButton->mapToGlobal(QPoint(0, moreButton->height())));
@@ -1527,6 +1568,10 @@ private:
 		}
 		if (chosen == report) {
 			pl_relatar_open(this);
+			return;
+		}
+		if (chosen == assistente) {
+			pl_assistente_open(this);
 			return;
 		}
 		if (chosen == watch) {

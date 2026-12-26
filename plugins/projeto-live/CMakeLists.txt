@@ -86,6 +86,8 @@ target_sources(
     media-bar.h
     scene-audio.cpp
     scene-audio.h
+    somun-fontes.cpp
+    somun-fontes.h
     somun-style.cpp
     somun-style.h
     source-row.hpp

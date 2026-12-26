@@ -29,6 +29,7 @@
 
 #include "somun-style.h"
 #include "camera-dock.h"
+#include "somun-fontes.h"
 #include "media-bar.h"
 
 #include <obs-frontend-api.h>
@@ -1751,33 +1752,11 @@ QWidget *dialogParent()
  * Essa janela põe a fonte na cena atual do OBS: com o modo estúdio ligado, é a cena da prévia, então
  * a entrada vai para a prévia antes (nada muda no ar). Sem o modo estúdio, a cena atual é a do ar, e
  * só dá para abrir sem cortar se a entrada já estiver no ar. */
+/* Live 13 (26/12): a nossa janela "Adicionar fonte" põe a fonte direto nesta entrada (não precisa mais
+ * da entrada estar na prévia nem no ar, como na lista do OBS). */
 void openAddSource(obs_source_t *sceneSource)
 {
-	auto *mainWindow = static_cast<QWidget *>(obs_frontend_get_main_window());
-	QAction *add = mainWindow ? mainWindow->findChild<QAction *>("actionAddSource") : nullptr;
-	if (!add) {
-		return;
-	}
-
-	if (obs_frontend_preview_program_mode_active()) {
-		obs_frontend_set_current_preview_scene(sceneSource);
-	} else {
-		obs_source_t *program = obs_frontend_get_current_scene();
-		bool onAir = program == sceneSource;
-		obs_source_release(program);
-		if (!onAir) {
-			somun_tell(dialogParent(), msg("Entries.AddSource"), msg("Entries.NeedStudio"));
-			return;
-		}
-	}
-
-	/* Espera o OBS terminar de trocar a prévia antes de abrir a janela. */
-	QPointer<QAction> action(add);
-	QTimer::singleShot(0, add, [action]() {
-		if (action) {
-			action->trigger();
-		}
-	});
+	pl_add_source_open(dialogParent(), sceneSource);
 }
 
 /* "Organizar fontes": mostra o painel Fontes original do OBS com as fontes desta entrada. O painel

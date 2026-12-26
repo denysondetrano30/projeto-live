@@ -14,6 +14,8 @@
 #include "somun-style.h"
 
 #include <QCheckBox>
+#include <QGraphicsOpacityEffect>
+#include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QLabel>
@@ -28,25 +30,52 @@
 
 class PLSourceRow : public QWidget {
 public:
+	/* Live 13 (26/12): com "sub" (tipo/origem, ex.: "celular · Ana") e "withThumb" a linha ganha a
+	 * miniatura à esquerda e o tipo embaixo do nome ("Fontes desta entrada"). */
 	PLSourceRow(QWidget *parent, const QString &name, bool visible, bool locked,
-		    std::function<void(bool)> onVisible, std::function<void(bool)> onLock)
+		    std::function<void(bool)> onVisible, std::function<void(bool)> onLock,
+		    const QString &sub = QString(), bool withThumb = false)
 		: QWidget(parent),
 		  visibleChanged(std::move(onVisible)),
 		  lockChanged(std::move(onLock))
 	{
 		auto *layout = new QHBoxLayout(this);
-		layout->setContentsMargins(4, 0, 4, 0);
-		layout->setSpacing(6);
+		layout->setContentsMargins(4, withThumb ? 3 : 0, 4, withThumb ? 3 : 0);
+		layout->setSpacing(withThumb ? 8 : 6);
 
+		if (withThumb) {
+			thumb = new QLabel(this);
+			thumb->setFixedSize(64, 36);
+			thumb->setAttribute(Qt::WA_TransparentForMouseEvents);
+			thumb->setStyleSheet(
+				QStringLiteral("background: #000000; border: 1px solid #2A2A2A; border-radius: 4px;"));
+			thumb->setAlignment(Qt::AlignCenter);
+			layout->addWidget(thumb);
+		}
+
+		auto *texts = new QVBoxLayout();
+		texts->setContentsMargins(0, 0, 0, 0);
+		texts->setSpacing(0);
 		label = new QLabel(name, this);
 		label->setAttribute(Qt::WA_TransparentForMouseEvents);
-		layout->addWidget(label, 1);
+		texts->addWidget(label);
+		if (!sub.isEmpty()) {
+			subLabel = new QLabel(sub, this);
+			subLabel->setAttribute(Qt::WA_TransparentForMouseEvents);
+			subLabel->setStyleSheet(QStringLiteral("color: #8C8C8C; font-size: 11px;"));
+			texts->addWidget(subLabel);
+		}
+		layout->addLayout(texts, 1);
 
 		/* Live 12: olho e cadeado no traço fino comum (somun_icon) */
 		eye = makeToggle("eye", visible);
 		layout->addWidget(eye);
 		lock = makeToggle("lock", locked);
 		layout->addWidget(lock);
+		/* Live 13: na lista com miniatura o cadeado só aparece travado (travar fica no botão direito). */
+		if (withThumb) {
+			lock->setVisible(locked);
+		}
 
 		setMuted(!visible);
 		connect(eye, &QToolButton::toggled, this, [this](bool on) {
@@ -79,7 +108,27 @@ private:
 	}
 
 	/* Fonte escondida: nome apagado, como no OBS. */
-	void setMuted(bool muted) { label->setEnabled(!muted); }
+	void setMuted(bool muted)
+	{
+		label->setEnabled(!muted);
+		if (subLabel) {
+			subLabel->setEnabled(!muted);
+		}
+		if (thumb) {
+			auto *fade = qobject_cast<QGraphicsOpacityEffect *>(thumb->graphicsEffect());
+			if (!fade) {
+				fade = new QGraphicsOpacityEffect(thumb);
+				thumb->setGraphicsEffect(fade);
+			}
+			fade->setOpacity(muted ? 0.35 : 1.0);
+		}
+	}
+
+public:
+	QLabel *thumb = nullptr;
+
+private:
+	QLabel *subLabel = nullptr;
 
 	std::function<void(bool)> visibleChanged;
 	std::function<void(bool)> lockChanged;

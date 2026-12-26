@@ -10,6 +10,7 @@
  */
 
 #include "abertura.h"
+#include "somun-fontes.h"
 #include "pl-account.h"
 #include "somun-style.h"
 
@@ -569,7 +570,15 @@ void mostrar()
 		if (alvo) {
 			QTimer::singleShot(300, alvo, [alvo]() {
 				if (alvo) {
-					new Apresentacao(alvo);
+					auto *tour = new Apresentacao(alvo);
+					/* live 13: depois da apresentação, o assistente da primeira vez */
+					QObject::connect(tour, &QObject::destroyed, alvo, [alvo]() {
+						QTimer::singleShot(300, alvo, [alvo]() {
+							if (alvo) {
+								pl_assistente_primeira_vez(alvo);
+							}
+						});
+					});
 				}
 			});
 		}
