@@ -29,7 +29,9 @@
 #include <graphics/vec4.h>
 #include <util/config-file.h>
 
+#include <QAbstractButton>
 #include <QApplication>
+#include <QComboBox>
 #include <QButtonGroup>
 #include <QCheckBox>
 #include <QDate>
@@ -46,7 +48,7 @@
 #include <QPointer>
 #include <QPushButton>
 #include <QScrollArea>
-#include <QSpinBox>
+#include <QSignalBlocker>
 #include <QStackedWidget>
 #include <QTimer>
 #include <QToolButton>
@@ -410,41 +412,108 @@ QPixmap drawKind(const QString &name, int size)
 	return pm;
 }
 
-/* Cartão grande: ícone, nome e (opcional) a frase curta embaixo. */
-QPushButton *card(QWidget *parent, const QString &icon, const QString &title, const QString &desc, int width = 150)
-{
-	auto *b = new QPushButton(parent);
-	b->setCheckable(true);
-	b->setCursor(Qt::PointingHandCursor);
-	b->setFixedWidth(width);
-	b->setMinimumHeight(desc.isEmpty() ? 92 : 112);
-	auto *l = new QVBoxLayout(b);
-	l->setContentsMargins(10, 12, 10, 10);
-	l->setSpacing(4);
-	auto *ic = new QLabel(b);
-	ic->setPixmap(drawKind(icon, 30));
-	ic->setAlignment(Qt::AlignCenter);
-	ic->setAttribute(Qt::WA_TransparentForMouseEvents);
-	l->addWidget(ic);
-	auto *t = new QLabel(title, b);
-	t->setAlignment(Qt::AlignCenter);
-	t->setWordWrap(true);
-	t->setAttribute(Qt::WA_TransparentForMouseEvents);
-	t->setStyleSheet(QStringLiteral("color: #F2F2F2; font-weight: 600; background: transparent;"));
-	l->addWidget(t);
-	if (!desc.isEmpty()) {
-		auto *d = new QLabel(desc, b);
-		d->setAlignment(Qt::AlignCenter);
-		d->setWordWrap(true);
-		d->setAttribute(Qt::WA_TransparentForMouseEvents);
-		d->setStyleSheet(QStringLiteral("color: #8C8C8C; font-size: 11px; background: transparent;"));
-		l->addWidget(d);
+/* Cartão grande: ícone, nome e (opcional) a frase curta embaixo — ou uma miniatura com o nome.
+ * 27/12: desenhado à mão (antes era um QPushButton com textos dentro, e o estilo geral do live achatava
+ * o botão: os títulos de baixo caíam por cima dos cartões). */
+class PlCard : public QAbstractButton {
+public:
+	PlCard(QWidget *parent, const QString &iconName, const QString &title, const QString &desc, int w, int h)
+		: QAbstractButton(parent),
+		  name(title),
+		  sub(desc)
+	{
+		if (!iconName.isEmpty()) {
+			icon = drawKind(iconName, 30);
+		}
+		setCheckable(true);
+		setCursor(Qt::PointingHandCursor);
+		setFixedSize(w, h);
+		setAttribute(Qt::WA_Hover);
 	}
-	b->setStyleSheet(
-		QStringLiteral("QPushButton { background: #1C1C1C; border: 1px solid #2A2A2A; border-radius: 10px; }"
-			       "QPushButton:hover { border-color: #8C8C8C; }"
-			       "QPushButton:checked { background: #2A2A2A; border: 2px solid #FFFFFF; }"));
-	return b;
+
+	void setThumb(const QImage &image)
+	{
+		thumb = image;
+		hasThumb = true;
+		update();
+	}
+	void useThumb()
+	{
+		hasThumb = true;
+		update();
+	}
+
+protected:
+	void paintEvent(QPaintEvent *) override
+	{
+		QPainter p(this);
+		p.setRenderHint(QPainter::Antialiasing);
+		bool on = isChecked();
+		QRectF r = QRectF(rect()).adjusted(1, 1, -1, -1);
+		p.setPen(QPen(QColor(on ? "#FFFFFF" : (underMouse() ? "#8C8C8C" : "#2A2A2A")), on ? 2 : 1));
+		p.setBrush(QColor(on ? "#2A2A2A" : "#1C1C1C"));
+		p.drawRoundedRect(r, 10, 10);
+
+		QFont base = font();
+		if (hasThumb) {
+			QRect img(6, 6, width() - 12, height() - 34);
+			QPainterPath clip;
+			clip.addRoundedRect(QRectF(img), 5, 5);
+			p.fillPath(clip, QColor("#000000"));
+			if (!thumb.isNull()) {
+				p.save();
+				p.setClipPath(clip);
+				QImage scaled = thumb.scaled(img.size(), Qt::KeepAspectRatio, Qt::SmoothTransformation);
+				p.drawImage(img.x() + (img.width() - scaled.width()) / 2,
+					    img.y() + (img.height() - scaled.height()) / 2, scaled);
+				p.restore();
+			}
+			QFont f = base;
+			f.setPixelSize(11);
+			p.setFont(f);
+			p.setPen(QColor(SOMUN_TEXT));
+			QRect text(8, height() - 26, width() - 16, 20);
+			p.drawText(text, Qt::AlignLeft | Qt::AlignVCenter,
+				   QFontMetrics(f).elidedText(name, Qt::ElideRight, text.width()));
+			return;
+		}
+
+		int y = sub.isEmpty() ? 16 : 14;
+		if (!icon.isNull()) {
+			qreal ratio = icon.devicePixelRatio();
+			int iw = (int)(icon.width() / ratio);
+			p.drawPixmap((width() - iw) / 2, y, icon);
+			y += (int)(icon.height() / ratio) + 10;
+		}
+		QFont bold = base;
+		bold.setPixelSize(13);
+		bold.setWeight(QFont::DemiBold);
+		p.setFont(bold);
+		p.setPen(QColor(SOMUN_TEXT));
+		QRect title(8, y, width() - 16, 34);
+		QRect used = p.boundingRect(title, Qt::AlignHCenter | Qt::AlignTop | Qt::TextWordWrap, name);
+		p.drawText(title, Qt::AlignHCenter | Qt::AlignTop | Qt::TextWordWrap, name);
+		if (!sub.isEmpty()) {
+			QFont small = base;
+			small.setPixelSize(11);
+			p.setFont(small);
+			p.setPen(QColor("#8C8C8C"));
+			p.drawText(QRect(8, used.bottom() + 6, width() - 16, 30),
+				   Qt::AlignHCenter | Qt::AlignTop | Qt::TextWordWrap, sub);
+		}
+	}
+
+private:
+	QString name;
+	QString sub;
+	QPixmap icon;
+	QImage thumb;
+	bool hasThumb = false;
+};
+
+PlCard *card(QWidget *parent, const QString &icon, const QString &title, const QString &desc, int width = 150)
+{
+	return new PlCard(parent, icon, title, desc, width, desc.isEmpty() ? 96 : 118);
 }
 
 QLabel *groupTitle(QWidget *parent, const QString &text)
@@ -789,7 +858,7 @@ public:
 				       {"mesa", "mesa", "Mesa de corte", "o que sai da sua mesa"},
 				       {"virtual", "virtual", "Virtual", "vem de outro programa"}};
 		for (const Cam &c : camList) {
-			QPushButton *b = card(page, T(c.icon), T(c.title), T(c.desc));
+			QAbstractButton *b = card(page, T(c.icon), T(c.title), T(c.desc));
 			b->setCheckable(false);
 			QString kind = T(c.kind);
 			connect(b, &QPushButton::clicked, this, [this, kind]() {
@@ -824,26 +893,18 @@ public:
 			 "Tela do PC",
 			 true,
 			 true},
-			{"texto", "Texto", {"text_gdiplus", "text_ft2_source"}, "Texto", false, true}});
+			{"texto", "Texto", {"text_gdiplus", "text_ft2_source"}, "Texto", false, true}},
+		       true);
 
 		/* Já existe nesta coleção */
 		existingTitle = groupTitle(page, T("Já existe nesta coleção"));
 		l->addWidget(existingTitle);
 		existingGrid = new QGridLayout();
 		existingGrid->setSpacing(10);
+		existingGrid->setAlignment(Qt::AlignLeft | Qt::AlignTop);
 		l->addLayout(existingGrid);
 		fillExisting(page);
 
-		/* ▸ Mais (raro) */
-		auto *moreBox = new QWidget(page);
-		auto *moreLayout = new QVBoxLayout(moreBox);
-		moreLayout->setContentsMargins(0, 0, 0, 0);
-		moreLayout->setSpacing(4);
-		fillRare(moreBox, moreLayout);
-		QPushButton *more = somun_more(page, moreBox);
-		more->setText(T("▸ Mais (raro)"));
-		l->addWidget(more, 0, Qt::AlignLeft);
-		l->addWidget(moreBox);
 		l->addStretch(1);
 	}
 
@@ -862,7 +923,7 @@ private:
 		close();
 	}
 
-	void addRow(QVBoxLayout *l, QWidget *page, const std::vector<Simple> &items)
+	void addRow(QVBoxLayout *l, QWidget *page, const std::vector<Simple> &items, bool others = false)
 	{
 		auto *row = new QHBoxLayout();
 		row->setSpacing(10);
@@ -872,7 +933,7 @@ private:
 			if (!type) {
 				continue;
 			}
-			QPushButton *b = card(page, T(it.icon), T(it.title), QString(), 122);
+			QAbstractButton *b = card(page, T(it.icon), T(it.title), QString(), 122);
 			b->setCheckable(false);
 			std::string id = type;
 			QString base = T(it.base);
@@ -889,6 +950,13 @@ private:
 			});
 			row->addWidget(b);
 			shown++;
+		}
+		/* 27/12 (ela): no lugar do "▸ Mais (raro)", um cartão "Outros" com um menu curto */
+		if (others) {
+			QAbstractButton *b = card(page, T("mais"), T("Outros"), QString(), 122);
+			b->setCheckable(false);
+			connect(b, &QAbstractButton::clicked, this, [this, b]() { showOthers(b); });
+			row->addWidget(b);
 		}
 		row->addStretch(1);
 		if (shown) {
@@ -914,31 +982,14 @@ private:
 		int col = 0;
 		int rowIndex = 0;
 		for (obs_source_t *src : ctx.list) {
-			auto *b = new QPushButton(page);
-			b->setFixedSize(128, 100);
-			b->setCursor(Qt::PointingHandCursor);
-			b->setStyleSheet(QStringLiteral(
-				"QPushButton { background: #1C1C1C; border: 1px solid #2A2A2A; border-radius: 8px; }"
-				"QPushButton:hover { border-color: #8C8C8C; }"));
-			auto *v = new QVBoxLayout(b);
-			v->setContentsMargins(6, 6, 6, 6);
-			v->setSpacing(4);
-			auto *img = new QLabel(b);
-			img->setFixedSize(114, 64);
-			img->setAttribute(Qt::WA_TransparentForMouseEvents);
-			img->setStyleSheet(QStringLiteral("background: #000000; border-radius: 4px;"));
-			v->addWidget(img);
-			auto *name = new QLabel(b);
-			name->setAttribute(Qt::WA_TransparentForMouseEvents);
-			name->setStyleSheet(
-				QStringLiteral("color: #F2F2F2; font-size: 11px; background: transparent;"));
-			name->setText(name->fontMetrics().elidedText(QString::fromUtf8(obs_source_get_name(src)),
-								     Qt::ElideRight, 114));
-			v->addWidget(name);
-			QPointer<QLabel> target(img);
-			pl_snapshot(src, QSize(114, 64), img, [target](const QImage &image) {
+			auto *b = new PlCard(page, QString(), QString::fromUtf8(obs_source_get_name(src)), QString(),
+					     128, 100);
+			b->setCheckable(false);
+			b->useThumb();
+			QPointer<PlCard> target(b);
+			pl_snapshot(src, QSize(232, 128), b, [target](const QImage &image) {
 				if (target && !image.isNull()) {
-					target->setPixmap(QPixmap::fromImage(image));
+					target->setThumb(image);
 				}
 			});
 			obs_weak_source_t *w = obs_source_get_weak_source(src);
@@ -965,8 +1016,10 @@ private:
 		existingTitle->setVisible(!ctx.list.empty());
 	}
 
-	void fillRare(QWidget *box, QVBoxLayout *l)
+	void showOthers(QWidget *anchor)
 	{
+		QMenu menu;
+		menu.setStyleSheet(somun_window_style());
 		struct Rare {
 			const char *title;
 			std::vector<const char *> ids;
@@ -998,11 +1051,9 @@ private:
 						   "ndi_source",
 						   "scene",
 						   "group"};
-		auto addButton = [this, box, l](const QString &title, const std::string &id, bool fit) {
-			auto *b = new QPushButton(title, box);
-			b->setMinimumHeight(32);
-			b->setStyleSheet(QStringLiteral("text-align: left; padding-left: 12px;"));
-			connect(b, &QPushButton::clicked, this, [this, id, title, fit]() {
+		auto addButton = [this, &menu](const QString &title, const std::string &id, bool fit) {
+			QAction *b = menu.addAction(title);
+			connect(b, &QAction::triggered, this, [this, id, title, fit]() {
 				withScene([id, title, fit](obs_source_t *scene) {
 					obs_source_t *src = createInScene(scene, id.c_str(), title, nullptr, fit);
 					if (src) {
@@ -1011,7 +1062,6 @@ private:
 					obs_source_release(src);
 				});
 			});
-			l->addWidget(b);
 		};
 		for (const Rare &r : rare) {
 			const char *type = firstType(r.ids);
@@ -1023,35 +1073,30 @@ private:
 			}
 		}
 		/* uma entrada dentro da outra */
-		auto *sceneButton = new QPushButton(T("Entrada (cena)"), box);
-		sceneButton->setMinimumHeight(32);
-		sceneButton->setStyleSheet(QStringLiteral("text-align: left; padding-left: 12px;"));
-		connect(sceneButton, &QPushButton::clicked, this, [this, sceneButton]() {
-			QMenu menu;
-			obs_frontend_source_list scenes = {};
-			obs_frontend_get_scenes(&scenes);
-			for (size_t i = 0; i < scenes.sources.num; i++) {
-				obs_source_t *sc = scenes.sources.array[i];
-				obs_weak_source_t *w = obs_source_get_weak_source(sc);
-				QAction *a = menu.addAction(QString::fromUtf8(obs_source_get_name(sc)));
-				connect(a, &QAction::triggered, this, [this, w]() {
-					obs_source_t *chosen = obs_weak_source_get_source(w);
-					if (chosen) {
-						withScene([chosen](obs_source_t *scene) {
-							obs_scene_t *s = obs_scene_from_source(scene);
-							if (s && chosen != scene) {
-								obs_scene_add(s, chosen);
-							}
-						});
-						obs_source_release(chosen);
-					}
-				});
-				connect(&menu, &QObject::destroyed, [w]() { obs_weak_source_release(w); });
-			}
-			obs_frontend_source_list_free(&scenes);
-			menu.exec(sceneButton->mapToGlobal(QPoint(0, sceneButton->height())));
-		});
-		l->addWidget(sceneButton);
+		std::vector<obs_weak_source_t *> weaks;
+		QMenu *scenesMenu = menu.addMenu(T("Entrada (cena)"));
+		obs_frontend_source_list scenes = {};
+		obs_frontend_get_scenes(&scenes);
+		for (size_t i = 0; i < scenes.sources.num; i++) {
+			obs_source_t *sc = scenes.sources.array[i];
+			obs_weak_source_t *w = obs_source_get_weak_source(sc);
+			weaks.push_back(w);
+			QAction *a = scenesMenu->addAction(QString::fromUtf8(obs_source_get_name(sc)));
+			connect(a, &QAction::triggered, this, [this, w]() {
+				obs_source_t *chosen = obs_weak_source_get_source(w);
+				if (chosen) {
+					withScene([chosen](obs_source_t *scene) {
+						obs_scene_t *sc2 = obs_scene_from_source(scene);
+						if (sc2 && chosen != scene) {
+							obs_scene_add(sc2, chosen);
+						}
+					});
+					obs_source_release(chosen);
+				}
+			});
+		}
+		obs_frontend_source_list_free(&scenes);
+		menu.addSeparator();
 
 		/* antigos e o resto (sem os só de som: o som fica no mixer) */
 		const char *id = nullptr;
@@ -1075,6 +1120,10 @@ private:
 			}
 			listed.push_back(uid);
 			addButton(title, id, true);
+		}
+		menu.exec(anchor->mapToGlobal(QPoint(0, anchor->height())));
+		for (obs_weak_source_t *w : weaks) {
+			obs_weak_source_release(w);
 		}
 	}
 
@@ -1275,7 +1324,7 @@ public:
 			if (pages->currentIndex() == 0) {
 				/* montar sozinho: um celular e a Projeção */
 				cams[0]->setChecked(true);
-				celulares->setValue(1);
+				nCelulares = 1;
 				tela = 0;
 			}
 			montar();
@@ -1320,14 +1369,46 @@ private:
 		}
 		row->addStretch(1);
 		l->addLayout(row);
+		/* 27/12 (ela): ( − ) 2 ( + ) no lugar da caixinha com setinhas */
 		auto *qty = new QHBoxLayout();
-		auto *ql = new QLabel(T("Quantos celulares?"), w);
-		qty->addWidget(ql);
-		celulares = new QSpinBox(w);
-		celulares->setRange(1, 8);
-		celulares->setValue(2);
-		qty->addWidget(celulares);
+		qty->setSpacing(12);
+		qty->addWidget(new QLabel(T("Quantos celulares?"), w));
+		auto roundButton = [w](const QString &text) {
+			auto *b = new QToolButton(w);
+			b->setText(text);
+			b->setFixedSize(34, 34);
+			b->setCursor(Qt::PointingHandCursor);
+			b->setStyleSheet(QStringLiteral(
+				"QToolButton { background: #232323; color: #F2F2F2; border: 1px solid #3A3A3A;"
+				" border-radius: 17px; font-size: 18px; padding: 0; }"
+				"QToolButton:hover { border-color: #8C8C8C; }"
+				"QToolButton:disabled { color: #3A3A3A; }"));
+			return b;
+		};
+		QToolButton *menos = roundButton(T("−"));
+		celularesLabel = new QLabel(w);
+		celularesLabel->setFixedWidth(28);
+		celularesLabel->setAlignment(Qt::AlignCenter);
+		celularesLabel->setStyleSheet(QStringLiteral("font-size: 18px; font-weight: 600; color: #F2F2F2;"));
+		QToolButton *mais = roundButton(T("+"));
+		qty->addWidget(menos);
+		qty->addWidget(celularesLabel);
+		qty->addWidget(mais);
 		qty->addStretch(1);
+		auto atualizar = [this, menos, mais]() {
+			celularesLabel->setText(QString::number(nCelulares));
+			menos->setEnabled(nCelulares > 1);
+			mais->setEnabled(nCelulares < 8);
+		};
+		connect(menos, &QToolButton::clicked, this, [this, atualizar]() {
+			nCelulares = std::max(1, nCelulares - 1);
+			atualizar();
+		});
+		connect(mais, &QToolButton::clicked, this, [this, atualizar]() {
+			nCelulares = std::min(8, nCelulares + 1);
+			atualizar();
+		});
+		atualizar();
 		auto *qtyBox = new QWidget(w);
 		qtyBox->setLayout(qty);
 		qtyBox->setVisible(false);
@@ -1356,27 +1437,58 @@ private:
 		}
 		row->addStretch(1);
 		l->addLayout(row);
+		/* 27/12: a placa de verdade primeiro (ASIO4ALL e parecidos por último) e, com mais de uma, escolher */
+		auto *achada = new QHBoxLayout();
+		achada->setSpacing(10);
 		mesaAchada = new QLabel(w);
 		mesaAchada->setStyleSheet(QStringLiteral("color: #A8A8A8;"));
-		l->addWidget(mesaAchada);
+		achada->addWidget(mesaAchada);
+		placaEscolha = new QComboBox(w);
+		placaEscolha->setMinimumWidth(260);
+		achada->addWidget(placaEscolha);
+		achada->addStretch(1);
+		l->addLayout(achada);
 		escolherCanais = new QCheckBox(T("Escolher canais"), w);
 		escolherCanais->setChecked(true);
 		l->addWidget(escolherCanais);
 		mesaAchada->setVisible(false);
+		placaEscolha->setVisible(false);
 		escolherCanais->setVisible(false);
+		connect(placaEscolha, &QComboBox::currentTextChanged, this, [this](const QString &t) { placa = t; });
 		connect(group, &QButtonGroup::idClicked, this, [this](int id) {
 			placa.clear();
 			bool usb = id == 0 || id == 1;
-			if (usb && pl_som_placas_total() > 0) {
+			QStringList proprias;
+			QStringList genericas;
+			for (size_t i = 0; usb && i < pl_som_placas_total(); i++) {
 				char nome[256] = {0};
-				if (pl_som_placa_nome(0, nome, sizeof(nome))) {
-					placa = QString::fromUtf8(nome);
+				if (pl_som_placa_nome(i, nome, sizeof(nome))) {
+					QString n = QString::fromUtf8(nome);
+					QString low = n.toLower();
+					bool generica = low.contains("asio4all") || low.contains("flexasio") ||
+							low.contains("generic low latency") ||
+							low.contains("asio link");
+					(generica ? genericas : proprias) << n;
 				}
 			}
+			QStringList todas = proprias + genericas;
+			{
+				QSignalBlocker block(placaEscolha);
+				placaEscolha->clear();
+				placaEscolha->addItems(todas);
+			}
+			if (!todas.isEmpty()) {
+				placa = todas.first();
+			}
 			mesaAchada->setVisible(usb);
-			mesaAchada->setText(
-				placa.isEmpty() ? T("Nenhuma mesa ou placa encontrada. Ligue o cabo USB.")
-						: (id == 0 ? T("Mesa encontrada: ") : T("Placa encontrada: ")) + placa);
+			placaEscolha->setVisible(usb && todas.size() > 1);
+			if (todas.isEmpty()) {
+				mesaAchada->setText(T("Nenhuma mesa ou placa encontrada. Ligue o cabo USB."));
+			} else if (todas.size() == 1) {
+				mesaAchada->setText((id == 0 ? T("Mesa: ") : T("Placa: ")) + placa);
+			} else {
+				mesaAchada->setText(id == 0 ? T("Mesa:") : T("Placa:"));
+			}
 			escolherCanais->setVisible(usb && !placa.isEmpty());
 		});
 		l->addStretch(1);
@@ -1597,7 +1709,7 @@ private:
 			obs_source_release(entry);
 		};
 		if (cams[0]->isChecked()) {
-			for (int i = 0; i < celulares->value(); i++) {
+			for (int i = 0; i < nCelulares; i++) {
 				camera(T("celular"));
 			}
 		}
@@ -1808,17 +1920,19 @@ private:
 	QPushButton *pular = nullptr;
 	QPushButton *voltar = nullptr;
 	QPushButton *proximo = nullptr;
-	QPushButton *cams[4] = {};
-	QSpinBox *celulares = nullptr;
-	QPushButton *som[4] = {};
+	QAbstractButton *cams[4] = {};
+	int nCelulares = 2;
+	QLabel *celularesLabel = nullptr;
+	QAbstractButton *som[4] = {};
 	QLabel *mesaAchada = nullptr;
+	QComboBox *placaEscolha = nullptr;
 	QCheckBox *escolherCanais = nullptr;
 	QString placa;
-	QPushButton *redes[4] = {};
+	QAbstractButton *redes[4] = {};
 	QCheckBox *soGravar = nullptr;
 	QLineEdit *chaves[4] = {};
 	QFrame *chaveBox[4] = {};
-	QPushButton *telas[3] = {};
+	QAbstractButton *telas[3] = {};
 	int tela = 0;
 	QStringList usados;
 };
