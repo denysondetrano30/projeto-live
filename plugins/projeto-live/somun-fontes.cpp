@@ -825,12 +825,13 @@ public:
 		setAttribute(Qt::WA_DeleteOnClose);
 		setWindowTitle(T("Adicionar fonte"));
 		setStyleSheet(somun_window_style());
-		resize(720, 640);
+		resize(880, 680);
 
 		auto *outer = new QVBoxLayout(this);
 		outer->setContentsMargins(0, 0, 0, 0);
 		auto *scroll = new QScrollArea(this);
 		scroll->setWidgetResizable(true);
+		scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
 		scroll->setFrameShape(QFrame::NoFrame);
 		outer->addWidget(scroll);
 		auto *page = new QWidget(scroll);
@@ -906,6 +907,8 @@ public:
 		fillExisting(page);
 
 		l->addStretch(1);
+		/* 27/12: nunca rolar para o lado (cortava a esquerda): a janela fica larga o bastante */
+		setMinimumWidth(page->minimumSizeHint().width() + 24);
 	}
 
 	~AddSourceDialog() override { obs_weak_source_release(weak); }
@@ -1007,7 +1010,7 @@ private:
 			});
 			connect(b, &QObject::destroyed, [w]() { obs_weak_source_release(w); });
 			existingGrid->addWidget(b, rowIndex, col);
-			if (++col >= 5) {
+			if (++col >= 6) {
 				col = 0;
 				rowIndex++;
 			}
